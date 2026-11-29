@@ -865,7 +865,8 @@ def evaluar(s, usar_cache: bool = True) -> dict:
                                              "mensaje": f"{MOTIVOS['ERROR_VERIFICACION']}: {type(e).__name__}"}],
              "discrepancias": [], "_rev_pendientes": set(), "diario": {}, "copia": {}, "avisos": []}
     with _lock:
-        _cache[clave_c] = (_firma(), time.monotonic(), r)
+        # Con la firma tomada ANTES de evaluar: si el diario cambió mientras se evaluaba, esta copia no se reutiliza.
+        _cache[clave_c] = (f, time.monotonic(), r)
     return r
 
 
@@ -880,6 +881,13 @@ def _evaluar(s) -> dict:
     except ErrorDiario as e:
         detalle["clave"] = str(e)
         motivos.append("CLAVE_NO_DISPONIBLE")
+    # El ancla se lee ANTES que el diario. Cada evento se escribe primero en el diario y después se ancla en la base:
+    # leyendo en ese mismo orden, el diario leído nunca puede ir por detrás del ancla leída. Al revés (como estaba),
+    # un evento anexado y anclado por otro hilo ENTRE las dos lecturas parecía un diario truncado y bloqueaba las
+    # operaciones con el portal sin motivo (visto en CI y reproducido en la MSI: 409 RECUPERACION_PENDIENTE
+    # DIARIO_TRUNCADO durante la primera confirmación del recorrido).
+    ancla = _get_setting(s, K_ANCLA) or {}
+    n_ancla = int(ancla.get("n", 0) or 0)
     ruta = ruta_diario()
     lect = _leer(ruta, k)
     if lect.problema:
@@ -889,8 +897,6 @@ def _evaluar(s) -> dict:
         motivos.append("CLAVE_NO_DISPONIBLE")
     if lect.fragmentos:
         avisos.append(f"{lect.fragmentos} fragmento(s) de línea cortada en el diario (escritura interrumpida)")
-    ancla = _get_setting(s, K_ANCLA) or {}
-    n_ancla = int(ancla.get("n", 0) or 0)
     if n_ancla and not lect.problema:
         if not lect.existe:
             motivos.append("DIARIO_AUSENTE")

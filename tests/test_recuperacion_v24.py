@@ -422,3 +422,46 @@ def test_dos_hilos_creando_la_clave_a_la_vez_usan_la_misma(tmp_path, monkeypatch
     for h in hs:
         h.join()
     assert not err and len(set(out)) == 1 and len(out) == 8
+
+
+def test_un_evento_anexado_mientras_se_evalua_no_parece_un_diario_truncado(lab, monkeypatch):
+    """Carrera vista en CI (Windows) y reproducida en la MSI: el mantenimiento evaluaba la recuperación mientras otro
+    hilo confirmaba una cita. Se leía el diario, el otro hilo anexaba y anclaba un evento, y al leer DESPUÉS el ancla
+    «la base registraba más líneas que el diario»: DIARIO_TRUNCADO y portal bloqueado sin motivo.
+    Cada evento se escribe en el diario y luego se ancla; la evaluación debe leer en ese orden inverso seguro: primero
+    el ancla, después el diario. Aquí se simula el otro hilo justo entre las dos lecturas."""
+    e = crear(lab)
+    revocar(lab, e["id"])                                       # el diario ya tiene eventos y ancla
+    assert estado(lab)["bloqueado"] is False
+    leer, ancla = rc._leer, rc._get_setting
+    orden = []
+    lineas_antes = rc.ruta_diario().read_text("utf-8")
+
+    def leer_diario(ruta, k):
+        if ruta == rc.ruta_diario():
+            orden.append("diario")
+        return leer(ruta, k)
+
+    def leer_ancla(s, key):
+        v = ancla(s, key)
+        if key == rc.K_ANCLA and "ancla" not in orden:
+            orden.append("ancla")
+            if "diario" in orden:
+                # el orden antiguo: el diario ya se leyó; otro hilo anexa y ancla un evento ahora → ancla por delante
+                v = dict(v or {}, n=int((v or {}).get("n", 0)) + 1, mac="de-un-evento-posterior-a-la-lectura")
+        return v
+
+    monkeypatch.setattr(rc, "_leer", leer_diario)
+    monkeypatch.setattr(rc, "_get_setting", leer_ancla)
+    with lab.db.session() as s:
+        r = rc.evaluar(s, usar_cache=False)
+    assert orden[:2] == ["ancla", "diario"], orden               # primero el ancla: el diario leído nunca va por detrás
+    assert "DIARIO_TRUNCADO" not in {m["codigo"] for m in r["motivos"]} and r["bloqueado"] is False, r["motivos"]
+    # y un truncamiento DE VERDAD se sigue detectando (la garantía no se ha debilitado)
+    monkeypatch.setattr(rc, "_leer", leer)
+    monkeypatch.setattr(rc, "_get_setting", ancla)
+    p = rc.ruta_diario()
+    p.write_text("\n".join(lineas_antes.splitlines()[:-1]) + "\n", "utf-8")
+    with lab.db.session() as s:
+        r = rc.evaluar(s, usar_cache=False)
+    assert "DIARIO_TRUNCADO" in {m["codigo"] for m in r["motivos"]} and r["bloqueado"] is True
