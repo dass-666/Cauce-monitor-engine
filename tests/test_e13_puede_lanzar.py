@@ -119,3 +119,17 @@ def test_firmar_aislamiento_no_firma_un_resultado_que_falla(tmp_path):
                     str(tmp_path / "s.json"), "--firmante", "Persona Ficticia", "--confirmo"]) == 0
     s = json.loads((tmp_path / "s.json").read_text("utf-8"))
     assert ai.comprobar_resultado(s, ai.leer_clave_firma(tmp_path / "k")) == []
+
+
+@pytest.mark.parametrize("api,control,protegida", [
+    ("HTTP_401", None, True), ("HTTP_403", None, True),
+    ("ERROR_URLError", "HTTP_401", True),          # la cuenta no llega y Monitor sí: protegida (filtro WFP)
+    ("ERROR_URLError", None, False),               # error sin control: no demuestra nada
+    ("ERROR_URLError", "ERROR_URLError", False),   # Monitor tampoco llega: la API está caída, no demuestra nada
+    ("HTTP_200", "HTTP_401", False), ("HTTP_404", None, False), ("HTTP_500", None, False), (None, None, False)])
+def test_api_local_protegida_si_exige_sesion_o_es_inalcanzable(api, control, protegida):
+    cfg = al.ConfigAislamiento("cauce_conector", Path("t"), red=[("1.1.1.1", 443)], api="http://127.0.0.1:1/api/x")
+    salida = {"usuario": "cauce_conector", "privadas": [{"ref": "base", "resultado": "DENEGADO"}], "escritura": [],
+              "trabajo": "PERMITIDO", "red": [{"ref": "r1", "resultado": "BLOQUEADO"}], "api": api}
+    inf = al.evaluar_sonda(salida, cfg, [{"ref": "base"}], [{"ref": "r1", "control": "CONECTADO"}], control)
+    assert (not any(f.startswith("api_local") for f in inf["fallos"])) is protegida

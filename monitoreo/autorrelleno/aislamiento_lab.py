@@ -153,6 +153,21 @@ def control_de_red(cfg: ConfigAislamiento) -> list[dict]:
     return out
 
 
+def control_api(cfg: ConfigAislamiento) -> str | None:
+    """Monitor pide su propia API sin sesión: HTTP_xxx si está en marcha (se espera 401), ERROR_ si no responde."""
+    if not cfg.api:
+        return None
+    import urllib.error
+    import urllib.request
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(cfg.api, timeout=5) as r:
+            return "HTTP_%d" % r.status
+    except urllib.error.HTTPError as e:
+        return "HTTP_%d" % e.code
+    except Exception as e:  # noqa: BLE001
+        return "ERROR_" + type(e).__name__
+
+
 def entorno(env_forms: dict, cfg: ConfigAislamiento) -> dict:
     """Entorno de Forms en modo aislado: nada del perfil de la cuenta de Monitor; TEMP/HOME en la carpeta de trabajo."""
     out = {k: v for k, v in env_forms.items() if k not in _PERFIL and k not in _SESION}
@@ -282,7 +297,7 @@ def _usuario_actual() -> str:
 
 
 def evaluar_sonda(salida: dict | None, cfg: ConfigAislamiento, privadas: list[dict],
-                  control: list[dict] | None = None) -> dict:
+                  control: list[dict] | None = None, api_control: str | None = None) -> dict:
     """Veredicto a partir de la respuesta de la sonda. Archivos: solo «DENEGADO» cuenta como protegido. Red: solo
     cuenta si Monitor SÍ conectó (control) y la cuenta NO. API local: solo 401/403."""
     fallos = []
@@ -316,7 +331,11 @@ def evaluar_sonda(salida: dict | None, cfg: ConfigAislamiento, privadas: list[di
             fallos.append(f"red:{res or 'SIN_DATO'}")
     if not control:
         fallos.append("SIN_DESTINO_DE_RED")
-    if cfg.api and salida.get("api") not in ("HTTP_401", "HTTP_403"):
+    # API local: protegida si exige sesión (401/403) o, E13 (filtro WFP de loopback), si la cuenta NO puede conectarse
+    # MIENTRAS Monitor sí la alcanza (control, como con la red). Un error de la sonda sin control no demuestra nada.
+    api = str(salida.get("api") or "")
+    api_ok = api in ("HTTP_401", "HTTP_403") or (api.startswith("ERROR_") and str(api_control or "").startswith("HTTP_"))
+    if cfg.api and not api_ok:
         fallos.append(f"api_local:{salida.get('api') or 'SIN_DATO'}")
     return {"ok": not fallos, "fallos": fallos[:20], "comprobadas": len(privadas),
             "escritura_comprobada": len(salida.get("escritura", [])),
@@ -447,7 +466,7 @@ def verificar(cfg: ConfigAislamiento, python: str, cwd: str | None, env: dict, f
         salida = json.loads(res.stdout) if res.estado == "TERMINO" and res.stdout.strip() else None
     except ValueError:
         salida = None
-    informe = evaluar_sonda(salida, cfg, privadas, control)
+    informe = evaluar_sonda(salida, cfg, privadas, control, control_api(cfg))
     informe["procesos_restantes"] = len(res.sobrevivientes)
     if res.sobrevivientes:
         informe["ok"] = False
