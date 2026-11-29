@@ -108,5 +108,5 @@ def test_la_pantalla_esta_registrada_y_solo_escribe_en_el_puesto_aislado():
     assert "cauce:" in (web / "app.js").read_text("utf-8")
     import re
     escrituras = set(re.findall(r'api\(([^)]*method: "POST"[^)]*)\)', js))
-    assert escrituras and all("/api/forms-puesto/seguro/" in x for x in escrituras)
+    assert escrituras and all("/api/forms-puesto/seguro/" in x for x in escrituras)   # abrir, cerrar y pedir la dirección
     assert "innerHTML" not in js

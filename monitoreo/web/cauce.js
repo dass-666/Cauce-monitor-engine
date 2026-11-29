@@ -55,6 +55,22 @@ function caucePuesto(a) {
     h("p", { class: "muted" }, "Al abrirlo, Monitor comprueba la firma, ejecuta la prueba de aislamiento como la cuenta restringida y solo entonces arranca Forms con esa cuenta y una credencial temporal del proxy. Sigue siendo laboratorio: solo datos ficticios."));
 }
 
+// Forms aislado guarda su testigo de sesión donde solo lo lee la cuenta restringida: la dirección completa la da Monitor.
+function cauceAbrirForms(forms, ais) {
+  if (ais && ais.exigido) {
+    const b = h("button", { class: "btn", id: "cauce-abrir-forms", disabled: ais.estado === "ACTIVO" ? null : true }, "Abrir Forms");
+    b.addEventListener("click", async () => {
+      const w = window.open("about:blank", "_blank");
+      try {
+        const r = await api("/api/forms-puesto/seguro/abrir", { method: "POST" });
+        if (w) { w.opener = null; w.location = r.url; } else { location.href = r.url; }
+      } catch (e) { if (w) w.close(); toast("⚠ " + e.message, 6000); }
+    });
+    return h("p", {}, b, ais.estado === "ACTIVO" ? "" : " (abra antes el puesto aislado)");
+  }
+  return forms.url ? h("p", {}, h("a", { href: forms.url, target: "_blank", rel: "noopener", id: "cauce-abrir-forms" }, "Abrir Forms")) : null;
+}
+
 async function viewCauce() {
   const d = await api("/api/cauce/resumen");
   if (!d.laboratorio) return h("div", {}, h("h1", {}, "Estado de Cauce"), h("p", { class: "muted" }, "Disponible solo en laboratorio."));
@@ -84,7 +100,7 @@ async function viewCauce() {
         { t: "Estado", f: (p) => h("span", { class: "badge " + (p.estado === "aprobado" ? "b-ok" : "b-warn") }, p.estado) }], forms.perfiles)
         : h("p", { class: "muted" }, "Forms no tiene perfiles todavía: se crean y aprueban en Forms."))
       : h("p", { class: "muted" }, forms.motivo || "Forms no está disponible."),
-      forms.url ? h("p", {}, h("a", { href: forms.url, target: "_blank", rel: "noopener", id: "cauce-abrir-forms" }, "Abrir Forms")) : null)),
+      cauceAbrirForms(forms, ais))),
     h("div", { class: "section" }, card("Aislamiento del puesto Forms", ais.exigido === false && !(ais.firma || {}).configurada
       ? h("p", { class: "muted" }, "Este laboratorio no exige el puesto aislado: Forms corre con el mismo usuario que Monitor. Solo datos ficticios.")
       : caucePuesto(ais))),

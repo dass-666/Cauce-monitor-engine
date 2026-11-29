@@ -60,7 +60,7 @@ VARIABLE_PROXY_REGISTRO = "MONITOREO_PROXY_REGISTRO"    # archivo .jsonl del pro
 DETENIDO, COMPROBANDO, ARRANCANDO, ACTIVO, DETENIENDO = "DETENIDO", "COMPROBANDO", "ARRANCANDO", "ACTIVO", "DETENIENDO"
 PREFIJOS_ENV = ("CAUCE_", "PLAYWRIGHT_")                # lo único que se acepta del archivo de entorno de Forms
 PROHIBIDAS_ENV = ("CAUCE_PROXY_URL", "CAUCE_PROXY_CLAVE", "CAUCE_FORMS_AUTOMATICA",   # las pone (o no) Monitor
-                  "CAUCE_MONITOR_SECRETO", "CAUCE_MONITOR_SECRETO_FILE")
+                  "CAUCE_MONITOR_SECRETO", "CAUCE_MONITOR_SECRETO_FILE", "CAUCE_FORMS_SESION")
 ESPERA_PUERTO_S = 90.0
 PERIODO_VIGILANCIA_S = 60.0
 
@@ -89,6 +89,7 @@ class _Estado:
         self.parar = threading.Event()
         self.motivo_parada: str | None = None
         self.secreto: str | None = None              # secreto Monitor↔Forms de ESTA sesión (nunca sale en el estado)
+        self.sesion: str | None = None               # testigo de la interfaz de Forms de ESTA sesión (ver url_interfaz)
 
 
 _E = _Estado()
@@ -183,6 +184,16 @@ def activo() -> bool:
     return _E.estado == ACTIVO
 
 
+def url_interfaz() -> str | None:
+    """Dirección de la interfaz de Forms CON su testigo de sesión (en el fragmento: no viaja al servidor ni queda en
+    registros). Forms aislado guarda su testigo en una carpeta que solo lee la cuenta restringida, así que es Monitor
+    quien lo genera al lanzarlo y quien se lo entrega a la persona que ya inició sesión en Monitor."""
+    with _LOCK:
+        if _E.estado != ACTIVO or not _E.sesion or not _E.puerto:
+            return None
+        return f"http://127.0.0.1:{_E.puerto}/#sesion={_E.sesion}"
+
+
 def secreto_sesion() -> str | None:
     """El secreto con el que Monitor se identifica ante el Forms que lanzó (y Forms ante Monitor). Solo con el puesto ACTIVO."""
     return _E.secreto if _E.estado == ACTIVO else None
@@ -250,7 +261,7 @@ def _fin(db, motivo: str, **det) -> None:
         _E.ultimo_fin = {"motivo": motivo, "en": _iso(datetime.now(timezone.utc)), **det}
         usuario = _E.usuario
         _E.estado, _E.desde, _E.proxy, _E.sid, _E.lanzador, _E.puerto = DETENIDO, None, None, None, None, None
-        _E.secreto = None
+        _E.secreto = _E.sesion = None
         _E.motivo_parada = None
     _auditar(db, usuario, "puesto_seguro_detenido", {"motivo": motivo, **det})
     log.info("puesto aislado detenido: %s %s", motivo, det)
@@ -320,6 +331,8 @@ def _ciclo(db, env: dict, puerto: int) -> None:
         del clave
         secreto = secrets.token_urlsafe(32)          # Monitor↔Forms: solo lo tienen este Monitor y ESTE proceso de Forms
         base["CAUCE_MONITOR_SECRETO"] = secreto
+        sesion = secrets.token_urlsafe(24)           # testigo de la interfaz: sin él Forms no muestra valores ni actúa
+        base["CAUCE_FORMS_SESION"] = sesion
         python = (env.get(ais.VARIABLE_PYTHON) or "").strip()
         forms_dir = (env.get(ais.VARIABLE_FORMS) or "").strip()
         if not python or not forms_dir:
@@ -327,8 +340,8 @@ def _ciclo(db, env: dict, puerto: int) -> None:
             return
         lz = _fabrica(cfg)
         with _LOCK:
-            _E.proxy, _E.sid, _E.lanzador, _E.estado, _E.secreto = proxy, sid, lz, ARRANCANDO, secreto
-        del secreto
+            _E.proxy, _E.sid, _E.lanzador, _E.estado, _E.secreto, _E.sesion = proxy, sid, lz, ARRANCANDO, secreto, sesion
+        del secreto, sesion
         if _E.parar.is_set():
             motivo = "CANCELADO"
             return

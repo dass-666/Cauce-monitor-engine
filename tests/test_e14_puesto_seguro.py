@@ -162,6 +162,8 @@ def test_arranque_con_proxy_credencial_temporal_y_entorno_limpio(puesto):
     assert "CAUCE_FORMS_AUTOMATICA" not in env and "PATH" not in env             # la automática no se activa desde el archivo
     assert len(env["CAUCE_MONITOR_SECRETO"]) >= 32 and ps.secreto_sesion() == env["CAUCE_MONITOR_SECRETO"]
     assert env["CAUCE_MONITOR_SECRETO"] not in json.dumps(ps.estado(puesto.env))
+    assert len(env["CAUCE_FORMS_SESION"]) >= 24 and env["CAUCE_FORMS_SESION"] not in json.dumps(ps.estado(puesto.env))
+    assert ps.url_interfaz() == f"http://127.0.0.1:{puesto.puerto}/#sesion={env['CAUCE_FORMS_SESION']}"
     assert env["CAUCE_PROXY_CLAVE"] != "inyectada" and len(env["CAUCE_PROXY_CLAVE"]) >= 32
     assert env["USERPROFILE"] == env["HOME"] and "trabajo" in env["HOME"]        # perfil en la carpeta de trabajo
     px = e["proxy"]
@@ -175,7 +177,7 @@ def test_arranque_con_proxy_credencial_temporal_y_entorno_limpio(puesto):
     assert env["CAUCE_PROXY_CLAVE"] not in json.dumps(ps.estado(puesto.env))
     antes = puesto.estado["limpiezas"]
     fin = ps.detener()
-    assert fin["estado"] == ps.DETENIDO and not ps.activo() and ps.secreto_sesion() is None
+    assert fin["estado"] == ps.DETENIDO and not ps.activo() and ps.secreto_sesion() is None and ps.url_interfaz() is None
     uf = fin["ultimo_fin"]
     assert uf["motivo"] == "DETENIDO_POR_USUARIO" and uf["credencial_revocada"] is True and uf["procesos_restantes"] == 0
     assert puesto.estado["limpiezas"] == antes + 1                               # limpieza de la cuenta al cerrar
@@ -334,9 +336,16 @@ def test_api_solo_un_administrador_abre_o_cierra_y_queda_auditado(lab, puesto, m
     assert r.status_code == 200, r.text
     assert _esperar(lambda: lab.c.get("/api/forms-puesto/seguro", headers=lab.h).json()["estado"] == ps.ACTIVO)
     assert lab.c.post("/api/forms-puesto/seguro/arrancar", headers=lab.h).status_code == 409
+    assert lab.c.post("/api/forms-puesto/seguro/abrir").status_code == 401
+    u = lab.c.post("/api/forms-puesto/seguro/abrir", headers=op).json()["url"]      # el operador trabaja en Forms
+    assert u.startswith(f"http://127.0.0.1:{puesto.puerto}/#sesion=") and len(u.split("#sesion=")[1]) >= 24
     d = lab.c.post("/api/forms-puesto/seguro/detener", headers=lab.h).json()
     assert d["estado"] == ps.DETENIDO and d["ultimo_fin"]["motivo"] == "DETENIDO_POR_USUARIO"
     with lab.db.session() as s:
         au = s.scalars(select(AuditLog).where(AuditLog.action == "puesto_seguro_detenido")).all()
     assert len(au) == 1 and au[0].username == "admin" and au[0].detail["credencial_revocada"] is True
     assert "CAUCE_PROXY_CLAVE" not in json.dumps(au[0].detail)
+    assert lab.c.post("/api/forms-puesto/seguro/abrir", headers=lab.h).status_code == 409   # cerrado: no hay dirección
+    with lab.db.session() as s:
+        ab = s.scalars(select(AuditLog).where(AuditLog.action == "puesto_seguro_interfaz_abierta")).all()
+    assert len(ab) == 1 and "sesion" not in json.dumps(ab[0].detail)

@@ -69,3 +69,16 @@ def seguro_arrancar(user: CurrentUser = Depends(current_user), db: Database = De
 def seguro_detener(user: CurrentUser = Depends(current_user)):
     _admin(user)
     return _seguro().detener()
+
+
+@router.post("/forms-puesto/seguro/abrir")
+def seguro_abrir(request: Request, user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
+    """Entrega a quien ya inició sesión en Monitor la dirección de Forms con su testigo (queda auditado quién la pidió)."""
+    from .. import security
+    url = _seguro().url_interfaz()
+    if url is None:
+        raise HTTPException(409, {"codigo": "PUESTO_NO_AISLADO", "mensaje": "El puesto Forms aislado no está abierto."})
+    with db.session() as s:
+        security.audit(s, user.username, "puesto_seguro_interfaz_abierta", "forms_puesto", {},
+                       ip=request.client.host if request.client else "")
+    return {"url": url}
