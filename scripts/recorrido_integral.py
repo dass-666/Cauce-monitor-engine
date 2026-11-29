@@ -165,13 +165,18 @@ class Recorrido:
         return esperar(lambda: next((x for x in self.plan().values() if x["fecha_asignada"] == fecha
                                      and x["estado"] in ("ASIGNADO", "OPERACION_PREPARADA")), None), 45)
 
+    @staticmethod
+    def _exigir(r: httpx.Response) -> httpx.Response:
+        """Como raise_for_status, pero con el cuerpo del error (sin él un 409 en CI no dice por qué)."""
+        if r.status_code >= 400:
+            raise RuntimeError(f"{r.request.method} {r.request.url.path} -> {r.status_code}: {r.text[:240]}")
+        return r
+
     def preparar(self, el: dict, fecha: str) -> int:
-        r = self.op.post(f"/api/planificador/elementos/{el['id']}/preparar")
-        r.raise_for_status()
-        rid = r.json()["reservacion_id"]
-        self.op.post(f"/api/reservaciones/{rid}/enviar-datos",
-                     json={"revisado": True, "manuales": MANUALES, "sucursal": "NOR-1"}).raise_for_status()
-        self.op.post(f"/api/reservaciones/{rid}/seleccionar-dia", json={"fecha": fecha, "sucursal": "NOR-1"}).raise_for_status()
+        rid = self._exigir(self.op.post(f"/api/planificador/elementos/{el['id']}/preparar")).json()["reservacion_id"]
+        self._exigir(self.op.post(f"/api/reservaciones/{rid}/enviar-datos",
+                                  json={"revisado": True, "manuales": MANUALES, "sucursal": "NOR-1"}))
+        self._exigir(self.op.post(f"/api/reservaciones/{rid}/seleccionar-dia", json={"fecha": fecha, "sucursal": "NOR-1"}))
         return rid
 
     def confirmar(self, rid: int) -> httpx.Response:

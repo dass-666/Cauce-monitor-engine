@@ -140,6 +140,8 @@ def main() -> int:
         rec.check("el recorrido se detuvo por un error", False, f"{type(e).__name__}: {str(e)[:300]}")
     finally:
         rec.lab.detener()
+        for f in rec.lab.carpeta.glob("*.log"):      # como el recorrido integral: sin registros un fallo en CI no se explica
+            shutil.copy(f, out / f.name)
         rec.res["comprobaciones"] = rec.ck
         rec.res["aprobadas"], rec.res["total"] = sum(x["ok"] for x in rec.ck), len(rec.ck)
         (out / "recorrido_recuperacion_ui.json").write_text(json.dumps(rec.res, ensure_ascii=False, indent=2), "utf-8")

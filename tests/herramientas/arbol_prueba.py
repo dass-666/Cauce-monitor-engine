@@ -15,7 +15,12 @@ WIN = sys.platform == "win32"
 
 
 def registrar():
-    (carpeta / f"{rol}_{os.getpid()}.pid").write_text(str(os.getpid()))
+    """Registro ATÓMICO: el .pid aparece ya completo. Con `write_text` directo, un proceso terminado entre crear el
+    archivo y escribirlo dejaba un .pid vacío (visto en CI con el modo `spawner`: int('') en la prueba)."""
+    destino = carpeta / f"{rol}_{os.getpid()}.pid"
+    tmp = destino.with_suffix(".tmp")
+    tmp.write_text(str(os.getpid()))
+    os.replace(tmp, destino)
 
 
 def ignorar_terminacion():
