@@ -58,12 +58,12 @@ def test_menu_agrupado_reparte_todas_las_secciones():
     js = (RAIZ / "monitoreo" / "web" / "app.js").read_text(encoding="utf-8")
     bloque = js[js.index("const VIEWS = {"):js.index("};", js.index("const VIEWS = {"))]
     vistas = re.findall(r'^\s+"?([a-z-]+)"?: \{ t:', bloque, re.M)
-    assert len(vistas) == 19, vistas   # +1: «Páginas observadas» (observador universal); +1: «Red» (Network Engine, solo lectura)
+    assert len(vistas) == 20, vistas   # +1: «Páginas observadas»; +1: «Red» (Network Engine, solo lectura); +1: «Estado de Cauce» (E14)
     principal = re.search(r"const NAV_PRINCIPAL = \[(.*?)\];", js, re.S).group(1)
     grupos = re.findall(r'\["[a-z]+", "[^"]+", \[(.*?)\]\]', js)
     assert len(grupos) == 3, grupos
     listadas = re.findall(r'"([a-z-]+)"', principal) + [k for g in grupos for k in re.findall(r'"([a-z-]+)"', g)]
     assert sorted(listadas) == sorted(vistas), (sorted(listadas), sorted(vistas))
     # Las secciones de laboratorio siguen marcadas como tales (vistaVisible las oculta en producción).
-    for k in ("laboratorio", "laboratorio-calendario", "conexiones", "tramites"):
+    for k in ("laboratorio", "laboratorio-calendario", "conexiones", "tramites", "cauce"):
         assert re.search(rf'"?{k}"?: \{{[^\n]*lab: true', bloque), k
