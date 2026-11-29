@@ -301,3 +301,43 @@ def test_usb_del_diario_retirada_bloquea_y_al_reconectarla_se_recupera_sola(lab,
     e = estado(lab)
     assert not e["bloqueado"], e["motivos"]
     assert (copia / rc.ARCHIVO).read_text("utf-8") == rc.ruta_diario().read_text("utf-8")
+
+
+# ------------------------------------------------------------------------------------------- E14: manifiesto firmado
+def _manipular_y_recalcular(archivo):
+    """Lo que haría quien puede escribir en el medio: cambia la base y rehace el SHA-256 del manifiesto (sin clave)."""
+    import hashlib
+    import sqlite3
+    c = sqlite3.connect(archivo)
+    c.execute("CREATE TABLE IF NOT EXISTS intruso (x)")
+    c.commit()
+    c.close()
+    m = rx.manifiesto_de(archivo)
+    man = json.loads(m.read_text("utf-8"))
+    man["sha256"], man["bytes"] = hashlib.sha256(archivo.read_bytes()).hexdigest(), archivo.stat().st_size
+    m.write_text(json.dumps(man), "utf-8")
+
+
+def test_e14_respaldo_externo_manipulado_no_se_restaura_aunque_se_rehaga_o_se_borre_el_manifiesto(base, tmp_path):
+    r = rx.respaldar(base["usb"], laboratorio=True, url=base["url"])
+    a = Path(r["archivo"])
+    man = json.loads(rx.manifiesto_de(a).read_text("utf-8"))
+    assert man["formato"].endswith("/2") and len(man["mac"]) == 64
+    assert rx.verificar(a)["firma"] == "VALIDA"
+    assert rx.comprobar_antes_de_restaurar(a) == "FIRMADO"                  # el respaldo íntegro se restaura sin más
+    _manipular_y_recalcular(a)                                              # B) SHA rehecho: la firma ya no vale
+    with pytest.raises(migrate.MigrationError, match="no se puede comprobar"):
+        migrate.restore(base["url"], str(a))
+    rx.manifiesto_de(a).unlink()                                            # C) sin manifiesto
+    with pytest.raises(migrate.MigrationError, match="no se puede comprobar"):
+        migrate.restore(base["url"], str(a))
+    otro = tmp_path / "cualquier-nombre.db"                                 # D) renombrado fuera de data/respaldos
+    otro.write_bytes(a.read_bytes())
+    with pytest.raises(migrate.MigrationError, match="no se puede comprobar"):
+        migrate.restore(base["url"], str(otro))
+    # la salida explícita existe (equipo nuevo) y queda escrita en el diario de eventos críticos
+    rep = migrate.restore(base["url"], str(a), sin_verificar=True)
+    assert rep["comprobacion"] == "SIN_VERIFICAR"
+    from monitoreo import recuperacion as rc
+    ult = [json.loads(x) for x in rc.ruta_diario().read_text("utf-8").splitlines() if x.strip()][-1]
+    assert ult["tipo"] == "RESTAURACION" and ult["d"]["comprobacion"] == "SIN_VERIFICAR"

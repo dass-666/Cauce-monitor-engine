@@ -728,11 +728,14 @@ def cancelacion_resultado(db, res_id: int) -> None:
         _marcar_fallo(db, f"CANCELACION_RESULTADO: {type(e).__name__}")
 
 
-def anotar_restauracion(respaldo: str, previo: str | None) -> dict:
+def anotar_restauracion(respaldo: str, previo: str | None, comprobacion: str | None = None) -> dict:
     """La llama `migrate.restore` ANTES de sustituir la base. Si no se puede escribir, la restauración
-    no se hace (sin esta marca nada impediría operar sobre una base que retrocedió)."""
-    return _anexar("RESTAURACION", {"respaldo": Path(respaldo).name[:120],
-                                    "previo": Path(previo).name[:120] if previo else None})
+    no se hace (sin esta marca nada impediría operar sobre una base que retrocedió).
+    E14: `comprobacion` (LOCAL | FIRMADO | SIN_VERIFICAR) deja escrito si el respaldo se restauró sin poder comprobarlo."""
+    d = {"respaldo": Path(respaldo).name[:120], "previo": Path(previo).name[:120] if previo else None}
+    if comprobacion:
+        d["comprobacion"] = comprobacion
+    return _anexar("RESTAURACION", d)
 
 
 # ============================================================================ evaluación

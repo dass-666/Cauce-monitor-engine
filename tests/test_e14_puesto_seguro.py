@@ -160,6 +160,8 @@ def test_arranque_con_proxy_credencial_temporal_y_entorno_limpio(puesto):
     assert not any(k.startswith("MONITOREO_") for k in env)                      # nada de Monitor viaja a Forms
     assert env["CAUCE_FORMS_DATA_DIR"] == "C:/trabajo/forms/estado" and env["PLAYWRIGHT_BROWSERS_PATH"] == "C:/nav"
     assert "CAUCE_FORMS_AUTOMATICA" not in env and "PATH" not in env             # la automática no se activa desde el archivo
+    assert len(env["CAUCE_MONITOR_SECRETO"]) >= 32 and ps.secreto_sesion() == env["CAUCE_MONITOR_SECRETO"]
+    assert env["CAUCE_MONITOR_SECRETO"] not in json.dumps(ps.estado(puesto.env))
     assert env["CAUCE_PROXY_CLAVE"] != "inyectada" and len(env["CAUCE_PROXY_CLAVE"]) >= 32
     assert env["USERPROFILE"] == env["HOME"] and "trabajo" in env["HOME"]        # perfil en la carpeta de trabajo
     px = e["proxy"]
@@ -173,7 +175,7 @@ def test_arranque_con_proxy_credencial_temporal_y_entorno_limpio(puesto):
     assert env["CAUCE_PROXY_CLAVE"] not in json.dumps(ps.estado(puesto.env))
     antes = puesto.estado["limpiezas"]
     fin = ps.detener()
-    assert fin["estado"] == ps.DETENIDO and not ps.activo()
+    assert fin["estado"] == ps.DETENIDO and not ps.activo() and ps.secreto_sesion() is None
     uf = fin["ultimo_fin"]
     assert uf["motivo"] == "DETENIDO_POR_USUARIO" and uf["credencial_revocada"] is True and uf["procesos_restantes"] == 0
     assert puesto.estado["limpiezas"] == antes + 1                               # limpieza de la cuenta al cerrar

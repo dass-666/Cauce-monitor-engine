@@ -31,6 +31,8 @@ class FormsFalso:
         self.operaciones: list[dict] = []
         self.consultas: list = []
         self.antiguo = False          # Forms anterior a E13: ignora el filtro y no informa referencias
+        self.secreto = None           # E14: secreto compartido con Monitor (None = Forms sin él)
+        self.cabeceras: list[dict] = []
         self.perfiles = {"tramite_lab": dict(PERFIL), "pendiente": dict(PERFIL, archivo="pendiente", estado="pendiente_revision")}
         yo = self
 
@@ -40,7 +42,13 @@ class FormsFalso:
 
             def _json(self, st, obj):
                 b = json.dumps(obj).encode()
+                yo.cabeceras.append({k: v for k, v in self.headers.items()})
                 self.send_response(st)
+                if yo.secreto and self.headers.get("X-Cauce-Reto"):       # como Forms E14: demuestra tener el secreto
+                    import hashlib
+                    import hmac
+                    self.send_header("X-Cauce-Prueba", hmac.new(yo.secreto.encode(), self.headers["X-Cauce-Reto"].encode(),
+                                                                hashlib.sha256).hexdigest())
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(b)))
                 self.end_headers()
@@ -223,3 +231,34 @@ def test_forms_antiguo_sin_referencias_lo_dice_claro(lab, forms):
     forms.operaciones = [{"id": "op_1", "estado": "confirmada", "folio": "F"}]
     r = _conciliar(lab, e["id"])
     assert r.status_code == 501 and r.json()["detail"]["codigo"] == "FORMS_SIN_REFERENCIAS"
+
+
+# ------------------------------------------------------------------------------------------- E14: Forms autenticado
+def test_e14_con_secreto_monitor_se_identifica_y_solo_envia_datos_a_quien_demuestra_tenerlo(lab, forms, tmp_path, monkeypatch):
+    secreto = "s" * 43
+    f = tmp_path / "puesto.secreto"
+    f.write_text(secreto, "utf-8")
+    monkeypatch.setenv("MONITOREO_FORMS_PUESTO_SECRETO_FILE", str(f))
+    e = crear(lab)
+    # 1. quien responde NO tiene el secreto (otro programa en el puerto, o un Forms antiguo): no sale ningún dato
+    r = _preparar(lab, e["id"])
+    assert r.status_code == 502 and r.json()["detail"]["codigo"] == "FORMS_NO_AUTENTICADO", r.text
+    assert forms.recibido == []
+    assert lab.c.get("/api/forms-puesto", headers=lab.h).json()["disponible"] is False
+    # 2. un impostor con OTRO secreto tampoco
+    forms.secreto = "x" * 43
+    assert _preparar(lab, e["id"]).status_code == 502 and forms.recibido == []
+    # 3. el Forms de este laboratorio: Monitor se identifica y los datos viajan
+    forms.secreto = secreto
+    forms.cabeceras.clear()
+    r = _preparar(lab, e["id"])
+    assert r.status_code == 200 and len(forms.recibido) == 1, r.text
+    assert all(c.get("X-Cauce-Monitor") == secreto and len(c.get("X-Cauce-Reto", "")) >= 16 for c in forms.cabeceras)
+    assert len({c["X-Cauce-Reto"] for c in forms.cabeceras}) == len(forms.cabeceras)      # un reto nuevo cada vez
+    assert secreto not in r.text
+    with lab.db.session() as s:
+        au = s.scalars(select(AuditLog)).all()
+    assert secreto not in json.dumps([a.detail for a in au])
+    # 4. secreto ilegible o demasiado corto: falla cerrado
+    f.write_text("corto", "utf-8")
+    assert _preparar(lab, e["id"]).json()["detail"]["codigo"] == "FORMS_NO_AUTENTICADO"

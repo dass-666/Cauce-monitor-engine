@@ -273,17 +273,21 @@ def respaldar(carpeta: str | Path | None = None, url: str | None = None, conserv
     destino = destino_dir / f"{PREFIJO}{stamp}.db"
     huella = _copiar_verificado(local, destino)
     _proteger(destino)
+    raw = _clave_equipo(crear=True)
     try:
         from . import recuperacion as rc
-        raw = rc._leer_clave()
         huella_clave = rc.huella_clave(raw) if raw else None
-    except Exception:  # noqa: BLE001 - la clave del diario es informativa aquí
+    except Exception:  # noqa: BLE001 - la huella es informativa
         huella_clave = None
-    man = {"formato": "cauce.respaldo_externo/1", "archivo": destino.name, "sha256": huella,
+    man = {"formato": "cauce.respaldo_externo/2", "archivo": destino.name, "sha256": huella,
            "bytes": destino.stat().st_size, "creado": _utc(), "revision": _revision(destino),
            "filas": _filas(destino), "integridad": "ok", "misma_unidad": bool(rev.get("misma_unidad")),
            "huella_clave_diario": huella_clave,
            "nota": "Sin datos de personas. El respaldo .db SÍ los contiene: medio cifrado y bajo llave."}
+    if raw:
+        man["mac"] = mac_manifiesto(man, raw)      # E14: el manifiesto va firmado con la clave de ESTE equipo
+    else:
+        rev["avisos"].append("No hay clave del diario: el manifiesto va SIN firma y restaurarlo exigirá --sin-verificar")
     _escribir_json(manifiesto_de(destino), man)
     _proteger(manifiesto_de(destino))
     borrados = []
@@ -299,6 +303,43 @@ def respaldar(carpeta: str | Path | None = None, url: str | None = None, conserv
     _escribir_json(settings.data_dir / ULTIMO, ultimo)
     return {"ok": True, "archivo": str(destino), "sha256": huella, "bytes": man["bytes"], "revision": man["revision"],
             "respaldo_local": str(local), "rotacion_borrados": borrados, "avisos": rev["avisos"]}
+
+
+# ---------------------------------------------------------------- firma del manifiesto (E14)
+ETIQUETA_MAC = b"cauce-respaldo/mac"
+
+
+def _clave_equipo(crear: bool = False) -> bytes | None:
+    """La clave secreta del diario de eventos críticos (DPAPI del usuario de Monitor en Windows). De ella se deriva la
+    que firma los manifiestos: quien solo puede escribir en el medio de respaldo no puede fabricar una firma válida."""
+    try:
+        from . import recuperacion as rc
+        raw = rc._leer_clave()
+        if raw is None and crear and not rc._hay_eventos():
+            rc._claves(crear=True)
+            raw = rc._leer_clave()
+        return raw
+    except Exception:  # noqa: BLE001 - sin clave no hay firma; el llamador decide
+        return None
+
+
+def mac_manifiesto(man: dict, raw: bytes) -> str:
+    import hmac
+    k = hmac.new(raw, ETIQUETA_MAC, hashlib.sha256).digest()
+    canon = json.dumps({x: v for x, v in man.items() if x != "mac"}, sort_keys=True, ensure_ascii=False,
+                       separators=(",", ":")).encode("utf-8")
+    return hmac.new(k, canon, hashlib.sha256).hexdigest()
+
+
+def firma_del_manifiesto(man: dict | None) -> str:
+    """VALIDA | SIN_FIRMA | NO_VALIDA | SIN_CLAVE (este equipo no tiene la clave para comprobarla)."""
+    import hmac
+    if not isinstance(man, dict) or not man.get("mac"):
+        return "SIN_FIRMA"
+    raw = _clave_equipo()
+    if not raw:
+        return "SIN_CLAVE"
+    return "VALIDA" if hmac.compare_digest(str(man["mac"]), mac_manifiesto(man, raw)) else "NO_VALIDA"
 
 
 # ---------------------------------------------------------------- verificar / ensayar
@@ -320,6 +361,10 @@ def verificar(archivo: str | Path, exigir_manifiesto: bool = True) -> dict:
     out["sha256"] = sha256(a)
     if man is not None:
         out["manifiesto"] = {k: man.get(k) for k in ("creado", "revision", "bytes", "misma_unidad")}
+        out["firma"] = firma_del_manifiesto(man)
+        if out["firma"] == "NO_VALIDA":
+            out["problemas"].append("La firma del manifiesto no es de este equipo: el manifiesto se cambió o es de otra "
+                                    "instalación")
         if man.get("sha256") != out["sha256"]:
             out["problemas"].append("La huella SHA-256 no coincide con el manifiesto: el archivo cambió o está dañado")
         if man.get("bytes") != a.stat().st_size:
@@ -336,13 +381,46 @@ def verificar(archivo: str | Path, exigir_manifiesto: bool = True) -> dict:
     return out
 
 
-def comprobar_antes_de_restaurar(archivo: str | Path) -> None:
-    """Llamado por migrate.restore: si el respaldo tiene manifiesto, su huella debe coincidir."""
+def es_respaldo_local(archivo: Path) -> bool:
+    """Dentro de data/respaldos de ESTA instalación: lo protege la misma ACL que a la base."""
+    try:
+        return Path(archivo).resolve().is_relative_to((settings.data_dir / "respaldos").resolve())
+    except (OSError, ValueError):
+        return False
+
+
+def comprobar_antes_de_restaurar(archivo: str | Path, sin_verificar: bool = False) -> str:
+    """Llamado por migrate.restore. Devuelve cómo quedó comprobado: LOCAL | FIRMADO | SIN_VERIFICAR.
+
+    E14 (revisión de seguridad): antes bastaba recalcular el SHA-256 del manifiesto —o borrarlo— para restaurar un
+    respaldo manipulado desde el medio externo (administrador ajeno, expedientes o auditoría cambiados). Ahora todo
+    archivo que NO esté en data/respaldos de esta instalación necesita su manifiesto FIRMADO por la clave de este
+    equipo y con la huella intacta. La única salida es `sin_verificar=True` (orden explícita `--sin-verificar`), que
+    queda escrita en el diario de eventos críticos: es el caso de recuperar en un equipo nuevo, bajo responsabilidad
+    de quien restaura."""
     a = Path(archivo)
-    if manifiesto_de(a).is_file() and a.name.startswith(PREFIJO):
-        v = verificar(a)
-        if not v["ok"]:
-            raise ErrorRespaldo("El respaldo no supera la verificación y no se restaura: " + "; ".join(v["problemas"]))
+    if es_respaldo_local(a):
+        if manifiesto_de(a).is_file() and a.name.startswith(PREFIJO):
+            v = verificar(a)
+            if not v["ok"]:
+                raise ErrorRespaldo("El respaldo no supera la verificación y no se restaura: " + "; ".join(v["problemas"]))
+        return "LOCAL"
+    v = verificar(a)
+    firma = v.get("firma") or "SIN_FIRMA"
+    # Un archivo dañado o que no cuadra con su manifiesto no se restaura nunca, tampoco con --sin-verificar.
+    duros = [x for x in v["problemas"] if not x.startswith(("Falta el manifiesto", "La firma del manifiesto"))]
+    if duros:
+        raise ErrorRespaldo("El respaldo no supera la verificación y no se restaura: " + "; ".join(duros))
+    if v["ok"] and firma == "VALIDA":
+        return "FIRMADO"
+    if sin_verificar:
+        return "SIN_VERIFICAR"
+    motivo = "; ".join(v["problemas"]) if v["problemas"] else {
+        "SIN_FIRMA": "su manifiesto no está firmado (respaldo anterior a E14 o hecho sin clave)",
+        "SIN_CLAVE": "este equipo no tiene la clave con la que se firmó (¿equipo nuevo?)"}.get(firma, firma)
+    raise ErrorRespaldo("El respaldo externo no se puede comprobar y no se restaura: " + motivo + ". Si estás seguro de "
+                        "su origen (por ejemplo, al recuperar en un equipo nuevo), repite la orden con --sin-verificar: "
+                        "quedará anotado en el diario de eventos críticos.")
 
 
 def ensayar(archivo: str | Path) -> dict:

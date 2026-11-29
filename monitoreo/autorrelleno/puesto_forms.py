@@ -22,9 +22,12 @@ Windows que Monitor y no está aislado (`conector.aislamiento.puede_lanzar()` si
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import re
+import secrets
 import urllib.error
 import urllib.request
 from datetime import datetime
@@ -36,6 +39,7 @@ from ..captura import expedientes as ex
 from ..models import Expediente
 
 VARIABLE = "MONITOREO_FORMS_PUESTO_URL"
+VARIABLE_SECRETO = "MONITOREO_FORMS_PUESTO_SECRETO_FILE"
 # Modelo plano del expediente que entiende Forms (mismos nombres que las columnas de Monitor).
 MODELO = ("nombre", "fecha_nacimiento", "telefono", "correo", "id_externo", "id_registro_previo", "folio_anterior",
           "tipo_tramite", "operacion", "region", "sucursal", "fecha_solicitada", "fechas_desde", "fechas_hasta", "modo")
@@ -60,17 +64,55 @@ def url_puesto() -> str | None:
     return f"http://{u.hostname}:{u.port}"
 
 
+def secreto_puesto() -> str | None:
+    """E14 (revisión de seguridad): secreto compartido SOLO entre este Monitor y el puesto Forms que le corresponde.
+    Con el puesto aislado activo es el de ESA sesión (lo generó Monitor y solo lo tiene el Forms que lanzó); si no, el
+    del archivo `MONITOREO_FORMS_PUESTO_SECRETO_FILE` que escribe quien abre el laboratorio. None = sin secreto."""
+    from . import puesto_seguro as ps
+    s = ps.secreto_sesion()
+    if s:
+        return s
+    ruta = (os.environ.get(VARIABLE_SECRETO) or "").strip()
+    if not ruta:
+        return None
+    try:
+        s = open(ruta, encoding="utf-8").read().strip()
+    except OSError:
+        raise Negado("FORMS_NO_AUTENTICADO", "No se pudo leer el secreto del puesto Forms: no se envía nada.", 503) from None
+    if len(s) < 32:
+        raise Negado("FORMS_NO_AUTENTICADO", "El secreto del puesto Forms no es válido: no se envía nada.", 503)
+    return s
+
+
 def _pedir(metodo: str, ruta: str, cuerpo=None, tiempo: float = 10.0):
     base = url_puesto()
     if base is None:
         raise Negado("FORMS_NO_CONFIGURADO", "El puesto Forms del laboratorio no está configurado en este Monitor.", 503)
-    req = urllib.request.Request(base + ruta, method=metodo, headers={"Content-Type": "application/json"},
+    cab = {"Content-Type": "application/json"}
+    secreto = secreto_puesto()
+    reto = None
+    if secreto:
+        # Monitor se identifica (X-Cauce-Monitor) y exige que quien responde demuestre tener el mismo secreto:
+        # HMAC del reto. Otro programa que ocupe el puerto de Forms no puede responderlo.
+        reto = secrets.token_urlsafe(24)
+        cab.update({"X-Cauce-Monitor": secreto, "X-Cauce-Reto": reto})
+    req = urllib.request.Request(base + ruta, method=metodo, headers=cab,
                                  data=None if cuerpo is None else json.dumps(cuerpo).encode("utf-8"))
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))      # nunca por un proxy del sistema
+
+    def comprobar(cabeceras) -> None:
+        if not secreto:
+            return
+        esperado = hmac.new(secreto.encode("utf-8"), reto.encode("ascii"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(str(cabeceras.get("X-Cauce-Prueba") or ""), esperado):
+            raise Negado("FORMS_NO_AUTENTICADO", "Quien responde en la dirección del puesto Forms no demostró ser el "
+                         "Forms de este laboratorio: no se envía ningún dato.", 502)
     try:
         with opener.open(req, timeout=tiempo) as r:
+            comprobar(r.headers)
             return r.status, json.loads(r.read() or b"null")
     except urllib.error.HTTPError as e:
+        comprobar(e.headers)
         try:
             cuerpo_e = json.loads(e.read() or b"null")
         except ValueError:

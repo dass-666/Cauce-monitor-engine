@@ -17,6 +17,8 @@ Uso por consola:
     python -m monitoreo.migrate respaldar
     python -m monitoreo.migrate revertir 0001_v1_0     (hace respaldo antes)
     python -m monitoreo.migrate restaurar data/respaldos/<archivo>.db   (motor detenido; guarda la actual)
+    python -m monitoreo.migrate restaurar <medio externo>/<archivo>.db  (exige su manifiesto firmado por este equipo;
+                                          --sin-verificar lo salta y lo deja anotado en el diario)
 """
 from __future__ import annotations
 
@@ -176,7 +178,7 @@ def _verify_sqlite_backup(path: Path) -> None:
 
 
 # ---------------------------------------------------------------- restauración
-def restore(url: str, backup_file: str, force_running: bool = False) -> dict:
+def restore(url: str, backup_file: str, force_running: bool = False, sin_verificar: bool = False) -> dict:
     """Restaura un respaldo SQLite de forma segura (v1.4).
 
     Copiar el archivo encima de `monitoreo.db` (el método que documentaba la v1.3) es inseguro:
@@ -196,7 +198,7 @@ def restore(url: str, backup_file: str, force_running: bool = False) -> dict:
     # caiga el daño en el archivo.
     from . import respaldo_externo
     try:
-        respaldo_externo.comprobar_antes_de_restaurar(src)
+        comprobado = respaldo_externo.comprobar_antes_de_restaurar(src, sin_verificar=sin_verificar)
     except respaldo_externo.ErrorRespaldo as e:
         raise MigrationError(str(e)) from e
     _verify_sqlite_backup(src)
@@ -205,7 +207,7 @@ def restore(url: str, backup_file: str, force_running: bool = False) -> dict:
         raise MigrationError("No se puede restaurar sobre una base en memoria")
     if Path(target).resolve() == src.resolve():
         raise MigrationError("El respaldo y la base de destino son el mismo archivo")
-    report = {"restaurado": str(src), "destino": target, "respaldo_previo": None}
+    report = {"restaurado": str(src), "destino": target, "respaldo_previo": None, "comprobacion": comprobado}
     if Path(target).exists():
         c = sqlite3.connect(target, timeout=30)
         try:
@@ -227,7 +229,7 @@ def restore(url: str, backup_file: str, force_running: bool = False) -> dict:
     # Al arrancar, el motor bloqueará las operaciones con el portal hasta que un administrador concilie.
     from . import recuperacion
     try:
-        recuperacion.anotar_restauracion(str(src), report["respaldo_previo"])
+        recuperacion.anotar_restauracion(str(src), report["respaldo_previo"], comprobado)
         report["diario"] = "restauración registrada: el motor arrancará con RECUPERACION_PENDIENTE"
     except recuperacion.ErrorDiario as e:
         if "DIARIO_MANIPULADO" in str(e) or "CLAVE_NO_DISPONIBLE" in str(e) or "No existe la clave" in str(e):
@@ -334,8 +336,8 @@ def main(argv: list[str]) -> int:
             print(upgrade(url).as_dict())
         elif cmd == "respaldar":
             print(backup(url, "manual"))
-        elif cmd == "restaurar" and len(argv) in (2, 3):
-            print(restore(url, argv[1], force_running="--forzar" in argv[2:]))
+        elif cmd == "restaurar" and len(argv) in (2, 3, 4):
+            print(restore(url, argv[1], force_running="--forzar" in argv[2:], sin_verificar="--sin-verificar" in argv[2:]))
         elif cmd == "revertir" and len(argv) == 2:
             print(downgrade(url, argv[1]).as_dict())
         else:
