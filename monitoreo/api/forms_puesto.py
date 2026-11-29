@@ -28,3 +28,11 @@ def preparar(eid: int, body: PrepararIn, request: Request, user: CurrentUser = D
         return pf.preparar(db, eid, body.perfil, user, utcnow(), ip=request.client.host if request.client else "")
     except pf.Negado as e:
         raise HTTPException(e.status, {"codigo": e.codigo, "mensaje": e.mensaje}) from e
+
+
+@router.post("/expedientes/{eid}/forms-puesto/conciliar")
+def conciliar(eid: int, request: Request, user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
+    try:
+        return pf.conciliar(db, eid, user, utcnow(), ip=request.client.host if request.client else "")
+    except pf.Negado as e:
+        raise HTTPException(e.status, {"codigo": e.codigo, "mensaje": e.mensaje}) from e

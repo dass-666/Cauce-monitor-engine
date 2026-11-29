@@ -191,13 +191,29 @@ async function pintarFormsPuesto(box, e) {
       out.replaceChildren(h("p", { class: "error", id: "forms-veredicto" }, "⚠ " + err.message));
     } finally { btn.disabled = aprobados.length ? null : true; }
   });
+  const conc = h("div", { id: "forms-conciliacion", "aria-live": "polite" });
+  const VERED = { RECIBIDO: ["b-ok", "Recibido por el portal"], DUPLICADO: ["b-bad", "¡Dos recepciones! Revísalo"],
+    POR_REVISAR: ["b-warn", "Resultado incierto: necesita revisión"], NO_RECIBIDO: ["b-bad", "No recibido"],
+    SIN_ENVIO: ["", "Todavía no se envió"] };
+  const btnConc = h("button", { class: "btn", id: "btn-forms-conciliar" }, "Comprobar resultado en Forms");
+  btnConc.addEventListener("click", async () => {
+    btnConc.disabled = true;
+    try {
+      const r = await api(`/api/expedientes/${e.id}/forms-puesto/conciliar`, { method: "POST" });
+      const [cls, txt] = VERED[r.veredicto] || ["", r.veredicto];
+      conc.replaceChildren(...[h("p", { id: "forms-conciliado" }, h("span", { class: "badge " + cls }, txt), r.folio ? ` · folio ${r.folio}` : ""),
+        r.operaciones.length ? h("p", { class: "muted" }, r.operaciones.map((o) => `${o.operacion}: ${o.estado}${o.folio ? " " + o.folio : ""}${o.verificable ? " (acuse verificable)" : ""}`).join(" · ")) : null,
+        h("p", { class: "muted" }, "Queda anotado en el historial de este expediente.")].filter(Boolean));
+    } catch (err) { conc.replaceChildren(h("p", { class: "error", id: "forms-conciliado" }, "⚠ " + err.message)); }
+    finally { btnConc.disabled = null; }
+  });
   box.replaceChildren(...[titulo,
     h("p", { class: "muted" }, "Elige un perfil aprobado. Solo viajan al puesto Forms de este equipo los datos que ese perfil usa, " +
       "y solo con el consentimiento vigente. Forms no envía nada todavía."),
     aprobados.length ? h("div", { class: "form" }, field("Perfil", sel), btn) :
       h("p", { class: "muted" }, "No hay perfiles aprobados en Forms. Apruebe uno en la sección «P» de Forms."),
     otros.length ? h("p", { class: "muted" }, "Sin aprobar: " + otros.map((p) => `${p.archivo} (${p.estado})`).join(", ")) : null,
-    out].filter(Boolean));   // replaceChildren no ignora null (lo pintaría como «null»)
+    out, h("div", { class: "actions" }, btnConc), conc].filter(Boolean));   // replaceChildren no ignora null (lo pintaría como «null»)
 }
 
 // v2.0: la ventanilla pinta el mismo flujo dentro de su pantalla; tras cada acción se vuelve a pintar ahí.

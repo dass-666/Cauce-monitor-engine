@@ -170,3 +170,54 @@ def preparar(db, eid: int, perfil: str, user, now: datetime, ip: str = "") -> di
                        {"perfil": perfil, "ok": ok, "verificado": resultado["verificado"], "faltan": faltan,
                         "datos": sorted(datos)}, ip=ip)
     return resultado
+
+
+# ------------------------------------------------------------------------------------------- E13: conciliación
+ESTADOS_FORMS = ("confirmada", "incierta", "rechazada", "bloqueada", "en_curso", "revisada", "interrumpida")
+
+
+def conciliar(db, eid: int, user, now: datetime, ip: str = "") -> dict:
+    """Trae del puesto Forms el resultado del envío de ESTE expediente y lo deja en su historial.
+
+    Forms identifica cada operación con la referencia estable del expediente (el «Número de expediente» del portal, que
+    en Monitor es `id_registro_previo`). Se guarda solo: operación, estado, folio, si el acuse es verificable y si está
+    pendiente de revisión. Nunca valores personales. Un resultado incierto o en revisión NO se da por recibido."""
+    if not entorno.lab_enabled():
+        raise Negado("SOLO_LABORATORIO", "Conciliar con Forms desde Monitor solo existe en el laboratorio.", 403)
+    with db.session() as s:
+        exp = s.get(Expediente, eid)
+        if exp is None or not ex.puede_ver(user, exp):
+            raise Negado("EXPEDIENTE_NO_ENCONTRADO", "Expediente no encontrado.", 404)
+        ref, codigo = exp.id_registro_previo, exp.codigo
+    if not ref:
+        raise Negado("SIN_REFERENCIA", "El expediente no tiene «registro previo»: Forms no puede asociar su envío.")
+    st, d = _pedir("GET", "/api/operaciones")
+    if st != 200 or not isinstance(d, dict):
+        raise Negado("FORMS_NO_RESPONDE", f"Forms respondió {st} al pedir sus operaciones.", 503)
+    ops = [o for o in d.get("operaciones") or [] if isinstance(o, dict)]
+    if ops and all("referencia" not in o for o in ops):
+        raise Negado("FORMS_SIN_REFERENCIAS", "Este Forms no informa a qué expediente pertenece cada operación: "
+                     "actualícelo para conciliar.", 501)
+    mias = sorted((o for o in ops if str(o.get("referencia") or "") == ref), key=lambda o: str(o.get("creada") or ""))
+    resumen = [{"operacion": o.get("id"), "estado": o.get("estado") if o.get("estado") in ESTADOS_FORMS else "otro",
+                "folio": o.get("folio"), "verificable": bool(o.get("verificable")),
+                "por_revisar": o.get("situacion") not in (None, "cerrada") or o.get("estado") in ("incierta", "revisada"),
+                "creada": o.get("creada")} for o in mias]
+    confirmadas = [r for r in resumen if r["estado"] == "confirmada" and r["folio"]]
+    if len(confirmadas) > 1:
+        veredicto = "DUPLICADO"           # dos recepciones del mismo expediente: lo revisa una persona
+    elif confirmadas:
+        veredicto = "RECIBIDO"
+    elif any(r["por_revisar"] for r in resumen):
+        veredicto = "POR_REVISAR"
+    elif resumen:
+        veredicto = "NO_RECIBIDO"
+    else:
+        veredicto = "SIN_ENVIO"
+    out = {"expediente": codigo, "veredicto": veredicto, "folio": confirmadas[0]["folio"] if len(confirmadas) == 1 else None,
+           "operaciones": resumen}
+    with db.session() as s:
+        ex.evento(s, eid, "RESULTADO_FORMULARIO", user.username, now, via="forms_puesto", veredicto=veredicto,
+                  folio=out["folio"], operaciones=[r["operacion"] for r in resumen])
+        security.audit(s, user.username, "forms_puesto_conciliar", codigo, {"veredicto": veredicto, "n": len(resumen)}, ip=ip)
+    return out

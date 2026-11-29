@@ -28,6 +28,7 @@ PERFIL = {"archivo": "tramite_lab", "perfil": "tramite_lab", "nombre": "Trámite
 class FormsFalso:
     def __init__(self):
         self.recibido: list[dict] = []
+        self.operaciones: list[dict] = []
         self.perfiles = {"tramite_lab": dict(PERFIL), "pendiente": dict(PERFIL, archivo="pendiente", estado="pendiente_revision")}
         yo = self
 
@@ -46,6 +47,8 @@ class FormsFalso:
             def do_GET(self):
                 if self.path == "/api/perfiles-formulario":
                     return self._json(200, [{k: p[k] for k in ("archivo", "nombre", "url", "estado")} for p in yo.perfiles.values()])
+                if self.path == "/api/operaciones":
+                    return self._json(200, {"operaciones": yo.operaciones})
                 if self.path == "/api/modalidad":
                     return self._json(200, {"modalidad": "supervisada"})
                 if self.path.startswith("/api/perfiles-formulario/"):
@@ -160,3 +163,53 @@ def test_forms_apagado_da_un_aviso_claro(lab, forms, monkeypatch):
     monkeypatch.setenv("MONITOREO_FORMS_PUESTO_URL", "http://127.0.0.1:9")
     r = _preparar(lab, e["id"])
     assert r.status_code == 503 and r.json()["detail"]["codigo"] == "FORMS_NO_RESPONDE"
+
+
+# ------------------------------------------------------------------------------------------- E13: conciliación
+def _op(ref, estado, folio=None, n=1, situacion="cerrada", **kw):
+    return dict({"id": f"op_{n:04d}", "creada": f"2026-11-29T00:00:{n:02d}+00:00", "estado": estado, "folio": folio,
+                 "verificable": True, "situacion": situacion, "referencia": ref, "perfil": "tramite_lab"}, **kw)
+
+
+def _conciliar(lab, eid, h=None):
+    return lab.c.post(f"/api/expedientes/{eid}/forms-puesto/conciliar", headers=h or lab.h)
+
+
+def test_conciliar_registra_el_folio_de_su_expediente_y_no_el_de_otro(lab, forms):
+    e = crear(lab)
+    ref = e["id_registro_previo"] if "id_registro_previo" in e and "•" not in str(e["id_registro_previo"]) else None
+    with lab.db.session() as s:
+        from monitoreo.models import Expediente
+        ref = s.get(Expediente, e["id"]).id_registro_previo
+    forms.operaciones = [_op("EXP-OTRO", "confirmada", "LAB-OTRO", 1), _op(ref, "confirmada", "LAB-00009-AAAA", 2)]
+    r = _conciliar(lab, e["id"])
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["veredicto"] == "RECIBIDO" and d["folio"] == "LAB-00009-AAAA" and [o["operacion"] for o in d["operaciones"]] == ["op_0002"]
+    with lab.db.session() as s:
+        ev = s.scalars(select(ExpedienteEvento).where(ExpedienteEvento.expediente_id == e["id"],
+                                                      ExpedienteEvento.tipo == "RESULTADO_FORMULARIO")).all()
+    assert len(ev) == 1 and ev[0].detalle["veredicto"] == "RECIBIDO" and ev[0].detalle["folio"] == "LAB-00009-AAAA"
+
+
+@pytest.mark.parametrize("ops,veredicto", [
+    (lambda ref: [_op(ref, "confirmada", "F1", 1), _op(ref, "confirmada", "F2", 2)], "DUPLICADO"),
+    (lambda ref: [_op(ref, "incierta", None, 1, situacion="pendiente")], "POR_REVISAR"),
+    (lambda ref: [_op(ref, "rechazada", None, 1)], "NO_RECIBIDO"),
+    (lambda ref: [], "SIN_ENVIO"),
+])
+def test_conciliar_no_da_por_recibido_lo_incierto_ni_oculta_duplicados(lab, forms, ops, veredicto):
+    e = crear(lab)
+    with lab.db.session() as s:
+        from monitoreo.models import Expediente
+        ref = s.get(Expediente, e["id"]).id_registro_previo
+    forms.operaciones = ops(ref)
+    d = _conciliar(lab, e["id"]).json()
+    assert d["veredicto"] == veredicto and (d["folio"] is None) == (veredicto != "RECIBIDO")
+
+
+def test_forms_antiguo_sin_referencias_lo_dice_claro(lab, forms):
+    e = crear(lab)
+    forms.operaciones = [{"id": "op_1", "estado": "confirmada", "folio": "F"}]
+    r = _conciliar(lab, e["id"])
+    assert r.status_code == 501 and r.json()["detail"]["codigo"] == "FORMS_SIN_REFERENCIAS"
