@@ -212,6 +212,8 @@ def create_app(db_url: str | None = None, start_engine: bool | None = None, seed
     app.include_router(recuperacion_router)
     from .api.red import router as red_router            # estado de red según Network Engine (solo lectura, todos los roles)
     app.include_router(red_router)
+    from .api.forms_puesto import router as forms_puesto_router   # E12: expediente → puesto Forms (solo laboratorio)
+    app.include_router(forms_puesto_router)
     # Flujo administrativo (captura, consentimiento, ventanilla, plan, mesa de control): siempre fuera de
     # producción; en producción solo con MONITOREO_PRODUCCION_FLUJO_ADMIN=1 (desactivado por omisión).
     # Laboratorio, portal de prueba, emuladores y rutas de prueba: NUNCA en producción. Ver monitoreo/modulos.py.

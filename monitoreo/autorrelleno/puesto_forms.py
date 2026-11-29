@@ -1,0 +1,172 @@
+"""E12 · Del expediente de Monitor al puesto Forms del laboratorio, sin archivos JSON intermedios.
+
+El operador elige el expediente en Monitor, elige un perfil de formulario APROBADO en Forms y pulsa «Preparar en
+Forms». Monitor le pasa al puesto Forms local (API de su interfaz, 127.0.0.1) SOLO los datos del modelo plano que
+ese perfil usa (minimización), y Forms abre el formulario, rellena y verifica. NO envía: el envío sigue la modalidad
+de Forms (manual, supervisada con ENVIAR o lote automático del portal propio) y su registro de operaciones.
+
+Puertas, en este orden (la primera que falla corta y no sale ningún dato de Monitor):
+1. Laboratorio: nunca en producción (`entorno.lab_enabled()`).
+2. Puesto configurado por quien abre el laboratorio: `MONITOREO_FORMS_PUESTO_URL` = http://127.0.0.1:<puerto> o
+   http://localhost:<puerto>. Cualquier otra dirección se rechaza (los datos no salen del equipo).
+3. El usuario puede ver ESE expediente (administrador u operador asignado) y el expediente no está anonimizado ni
+   cerrado.
+4. Consentimiento vigente de la persona, SIEMPRE (como el adaptador de Ventanilla): sin él no viaja ningún dato.
+5. El perfil existe en Forms y está aprobado (Forms lo vuelve a comprobar al preparar).
+
+Lo que se guarda en Monitor: un evento del expediente y una línea de auditoría con el perfil, si Forms dejó el
+formulario verificado y los NOMBRES de los datos que faltaban. Nunca valores.
+
+Igual que el adaptador de Ventanilla, esto es solo de laboratorio: el proceso de Forms corre con el mismo usuario de
+Windows que Monitor y no está aislado (`conector.aislamiento.puede_lanzar()` sigue en False). Solo datos ficticios.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import urllib.error
+import urllib.request
+from datetime import datetime
+from urllib.parse import quote, urlsplit
+
+from .. import entorno, security
+from ..captura import consentimiento as cs
+from ..captura import expedientes as ex
+from ..models import Expediente
+
+VARIABLE = "MONITOREO_FORMS_PUESTO_URL"
+# Modelo plano del expediente que entiende Forms (mismos nombres que las columnas de Monitor).
+MODELO = ("nombre", "fecha_nacimiento", "telefono", "correo", "id_externo", "id_registro_previo", "folio_anterior",
+          "tipo_tramite", "operacion", "region", "sucursal", "fecha_solicitada", "fechas_desde", "fechas_hasta", "modo")
+_PERFIL = re.compile(r"[a-z0-9_]{1,40}")
+TIEMPO_S = 150.0
+
+
+class Negado(Exception):
+    def __init__(self, codigo: str, mensaje: str, status: int = 409):
+        super().__init__(mensaje)
+        self.codigo, self.mensaje, self.status = codigo, mensaje, status
+
+
+def url_puesto() -> str | None:
+    """La dirección del puesto, solo si es local. None si no está configurado o no es válido."""
+    v = (os.environ.get(VARIABLE) or "").strip().rstrip("/")
+    if not v:
+        return None
+    u = urlsplit(v)
+    if u.scheme != "http" or u.hostname not in ("127.0.0.1", "localhost") or not u.port or u.path not in ("", "/"):
+        return None
+    return f"http://{u.hostname}:{u.port}"
+
+
+def _pedir(metodo: str, ruta: str, cuerpo=None, tiempo: float = 10.0):
+    base = url_puesto()
+    if base is None:
+        raise Negado("FORMS_NO_CONFIGURADO", "El puesto Forms del laboratorio no está configurado en este Monitor.", 503)
+    req = urllib.request.Request(base + ruta, method=metodo, headers={"Content-Type": "application/json"},
+                                 data=None if cuerpo is None else json.dumps(cuerpo).encode("utf-8"))
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))      # nunca por un proxy del sistema
+    try:
+        with opener.open(req, timeout=tiempo) as r:
+            return r.status, json.loads(r.read() or b"null")
+    except urllib.error.HTTPError as e:
+        try:
+            cuerpo_e = json.loads(e.read() or b"null")
+        except ValueError:
+            cuerpo_e = None
+        return e.code, cuerpo_e
+    except (OSError, ValueError) as e:
+        raise Negado("FORMS_NO_RESPONDE", f"El puesto Forms no responde ({type(e).__name__}). ¿Está abierto?", 503) from e
+
+
+def _detalle_forms(cuerpo) -> str:
+    d = (cuerpo or {}).get("detail") if isinstance(cuerpo, dict) else None
+    if isinstance(d, str):
+        try:
+            d = json.loads(d).get("detalle") or d
+        except (ValueError, AttributeError):
+            pass
+    return str(d or "sin detalle")[:300]
+
+
+def estado() -> dict:
+    """Para la ficha del expediente: si el puesto está disponible y qué perfiles tiene (sin datos personales)."""
+    if not entorno.lab_enabled():
+        return {"disponible": False, "motivo": "Solo en laboratorio."}
+    if url_puesto() is None:
+        return {"disponible": False, "motivo": "El puesto Forms del laboratorio no está configurado en este Monitor."}
+    try:
+        st, perfiles = _pedir("GET", "/api/perfiles-formulario")
+        _, modalidad = _pedir("GET", "/api/modalidad")
+    except Negado as e:
+        return {"disponible": False, "motivo": e.mensaje}
+    if st != 200 or not isinstance(perfiles, list):
+        return {"disponible": False, "motivo": f"Forms respondió {st} al pedir sus perfiles."}
+    return {"disponible": True, "url": url_puesto() + "/",
+            "modalidad": (modalidad or {}).get("modalidad") if isinstance(modalidad, dict) else None,
+            "perfiles": [{"archivo": p.get("archivo"), "nombre": p.get("nombre"), "url": p.get("url"),
+                          "estado": p.get("estado")} for p in perfiles if isinstance(p, dict)]}
+
+
+def _plano(exp: Expediente, rutas: set[str]) -> dict:
+    out = {}
+    for k in MODELO:
+        if k not in rutas:
+            continue
+        v = getattr(exp, k, None)
+        if v is None or v == "":
+            continue
+        out[k] = v.isoformat() if hasattr(v, "isoformat") else v
+    return out
+
+
+def preparar(db, eid: int, perfil: str, user, now: datetime, ip: str = "") -> dict:
+    if not entorno.lab_enabled():
+        raise Negado("SOLO_LABORATORIO", "Preparar en Forms desde Monitor solo existe en el laboratorio.", 403)
+    if url_puesto() is None:
+        raise Negado("FORMS_NO_CONFIGURADO", "El puesto Forms del laboratorio no está configurado en este Monitor.", 503)
+    if not _PERFIL.fullmatch(perfil or ""):
+        raise Negado("PERFIL_INVALIDO", "Nombre de perfil no válido.", 422)
+    # 5 (primero la consulta a Forms, que no lleva datos): qué datos usa el perfil y si está aprobado
+    st, det = _pedir("GET", "/api/perfiles-formulario/" + quote(perfil))
+    if st != 200 or not isinstance(det, dict):
+        raise Negado("PERFIL_NO_ENCONTRADO", f"Forms no tiene el perfil «{perfil}» ({st}).", 404)
+    if det.get("estado") != "aprobado":
+        raise Negado("PERFIL_NO_APROBADO", f"El perfil «{perfil}» está «{det.get('estado')}»: apruébelo en Forms antes.")
+    rutas = {c.get("ruta") for c in det.get("campos") or [] if isinstance(c, dict)}
+    with db.session() as s:
+        exp = s.get(Expediente, eid)
+        if exp is None or not ex.puede_ver(user, exp):
+            raise Negado("EXPEDIENTE_NO_ENCONTRADO", "Expediente no encontrado.", 404)
+        if exp.anonimizado_en is not None:
+            raise Negado("ANONIMIZADO", "El expediente está anonimizado: ya no tiene datos que preparar.")
+        if exp.estado not in ex.ACTIVOS:
+            raise Negado("ESTADO_NO_PERMITIDO", f"El expediente está {exp.estado}: solo se preparan expedientes activos.")
+        if cs.vigente(s, exp, now) is None:
+            m = cs.motivo_bloqueo(s, exp, now)
+            raise Negado(m["codigo"], m["mensaje"])
+        datos, codigo = _plano(exp, rutas), exp.codigo
+    st, r = _pedir("POST", "/api/expediente/preparar", {"perfil": perfil, "expediente": datos}, tiempo=TIEMPO_S)
+    ok = st == 200 and isinstance(r, dict)
+    faltan = list((r or {}).get("faltan") or []) if ok else []
+    campos = []
+    if ok:
+        for x in ((r.get("report") or {}).get("results") or []):
+            if isinstance(x, dict):
+                campos.append({"campo": x.get("field_key") or x.get("key"), "estado": x.get("status"),
+                               "detalle": (x.get("detail") or "")[:160]})
+    resultado = {"ok": ok, "perfil": perfil, "expediente": codigo, "forms_status": st,
+                 "verificado": bool(ok and (r.get("report") or {}).get("ok")),
+                 "envio_permitido": bool(ok and r.get("envio_permitido")), "faltan": faltan,
+                 "estructura_coincide": (r.get("estructura") or {}).get("coincide") if ok else None,
+                 "campos": campos, "enviados": sorted(datos), "forms_url": url_puesto() + "/",
+                 "motivo": None if ok else _detalle_forms(r)}
+    with db.session() as s:
+        ex.evento(s, eid, "FORMULARIO_PREPARADO", user.username, now, via="forms_puesto", perfil=perfil, ok=ok,
+                  verificado=resultado["verificado"], envio_permitido=resultado["envio_permitido"], faltan=faltan,
+                  datos=sorted(datos), forms_status=st)
+        security.audit(s, user.username, "forms_puesto_preparar", codigo,
+                       {"perfil": perfil, "ok": ok, "verificado": resultado["verificado"], "faltan": faltan,
+                        "datos": sorted(datos)}, ip=ip)
+    return resultado

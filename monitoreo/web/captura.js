@@ -127,6 +127,7 @@ async function showExpediente(id, paso) {
     "CONFIRMANDO", "EN_VERIFICACION"].includes(r.estado));
   const conf = (e.reservaciones || []).find((r) => r.estado === "CONFIRMADA");
   const flujo = h("div", { class: "card section", id: "flujo" });
+  const formsBox = h("div", { class: "card section", id: "forms-puesto" });
   openDrawer(
     h("h1", {}, e.codigo), recorrido(e),
     h("p", {}, badge(e.estado), " ", e.operador ? `Operador: ${e.operador}` : "Sin operador todavía",
@@ -144,6 +145,7 @@ async function showExpediente(id, paso) {
       e.ultimo_error ? [h("dt", {}, "Último aviso"), h("dd", { class: "error" }, e.ultimo_error)] : null),
     h("p", { class: "muted" }, "Datos personales visibles solo para el operador asignado y administradores; esta consulta queda registrada."),
     flujo,
+    formsBox,
     h("h3", {}, "Historial"),
     h("ul", { class: "timeline" }, e.historial.slice().reverse().map((x) => h("li", {},
       h("b", {}, x.tipo === "ESTADO" ? `${x.detalle.antes} → ${x.detalle.despues}`.replace(/_/g, " ") : x.tipo.replace(/_/g, " ")),
@@ -151,7 +153,54 @@ async function showExpediente(id, paso) {
       x.asignacion ? h("span", { class: "muted" }, ` · asignación #${x.asignacion}`) : null,
       x.detalle && Object.keys(x.detalle).length && x.tipo !== "ESTADO" ? h("div", { class: "muted mono" }, JSON.stringify(x.detalle)) : null))));
   await pintarFlujo(flujo, e, viva, conf, paso);
+  await pintarFormsPuesto(formsBox, e);
 }
+
+// E12 · El expediente pasa al puesto Forms del laboratorio sin archivos JSON: se elige un perfil APROBADO y Forms
+// abre el formulario, rellena y verifica. El envío sigue en Forms, según su modalidad. Solo laboratorio.
+const ESTADO_CAMPO = { ok: "b-ok", ok_normalizado: "b-ok", diferente: "b-bad", invalido: "b-bad", error: "b-bad", omitido: "b-warn" };
+async function pintarFormsPuesto(box, e) {
+  let st;
+  try { st = await api("/api/forms-puesto"); } catch (_) { box.remove(); return; }
+  const titulo = h("h2", {}, "Forms · preparar el formulario con este expediente");
+  if (!st.disponible) { box.replaceChildren(titulo, h("p", { class: "muted" }, st.motivo)); return; }
+  const aprobados = (st.perfiles || []).filter((p) => p.estado === "aprobado");
+  const otros = (st.perfiles || []).filter((p) => p.estado !== "aprobado");
+  const sel = h("select", { id: "forms-perfil", "aria-label": "Perfil de formulario" },
+    aprobados.map((p) => h("option", { value: p.archivo }, `${p.nombre || p.archivo} · ${p.url}`)));
+  const out = h("div", { id: "forms-resultado", "aria-live": "polite" });
+  const btn = h("button", { class: "btn primary", id: "btn-forms-preparar", disabled: aprobados.length ? null : true }, "Preparar en Forms");
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    out.replaceChildren(h("p", { class: "muted" }, "Forms está abriendo el formulario, rellenando y verificando…"));
+    try {
+      const r = await api(`/api/expedientes/${e.id}/forms-puesto/preparar`, { method: "POST", body: { perfil: sel.value } });
+      const ok = r.verificado && r.envio_permitido;
+      out.replaceChildren(
+        h("p", { id: "forms-veredicto" }, h("span", { class: "badge " + (ok ? "b-ok" : "b-bad") },
+          ok ? "Formulario rellenado y verificado" : r.ok ? "Rellenado con diferencias: no se puede enviar" : "No se preparó"),
+          r.motivo ? " " + r.motivo : ""),
+        r.faltan && r.faltan.length ? h("p", { class: "error" }, "Faltan datos en el expediente: " + r.faltan.join(", ")) : null,
+        r.campos && r.campos.length ? h("ul", { class: "timeline" }, r.campos.map((c) => h("li", {},
+          h("span", { class: "badge " + (ESTADO_CAMPO[c.estado] || "") }, c.estado), " ", c.campo, c.detalle ? h("span", { class: "muted" }, " · " + c.detalle) : null))) : null,
+        h("p", { class: "muted" }, `Datos que salieron de Monitor: ${(r.enviados || []).join(", ") || "ninguno"} (solo los que usa el perfil).`),
+        h("p", {}, ok ? "Siguiente paso en Forms: revise la ventana y envíe según la modalidad activa" +
+          (st.modalidad ? ` (ahora: ${st.modalidad})` : "") + ". " : "",
+          h("a", { href: r.forms_url, target: "_blank", rel: "noopener" }, "Abrir Forms")));
+      reabrirTrasForms(e);
+    } catch (err) {
+      out.replaceChildren(h("p", { class: "error", id: "forms-veredicto" }, "⚠ " + err.message));
+    } finally { btn.disabled = aprobados.length ? null : true; }
+  });
+  box.replaceChildren(titulo,
+    h("p", { class: "muted" }, "Elige un perfil aprobado. Solo viajan al puesto Forms de este equipo los datos que ese perfil usa, " +
+      "y solo con el consentimiento vigente. Forms no envía nada todavía."),
+    aprobados.length ? h("div", { class: "form" }, field("Perfil", sel), btn) :
+      h("p", { class: "muted" }, "No hay perfiles aprobados en Forms. Apruebe uno en la sección «P» de Forms."),
+    otros.length ? h("p", { class: "muted" }, "Sin aprobar: " + otros.map((p) => `${p.archivo} (${p.estado})`).join(", ")) : null,
+    out);
+}
+function reabrirTrasForms(e) { /* el historial del expediente ya tiene el evento FORMULARIO_PREPARADO al recargar la ficha */ }
 
 // v2.0: la ventanilla pinta el mismo flujo dentro de su pantalla; tras cada acción se vuelve a pintar ahí.
 function reabrirExp(id, p) { return S.flujoHook ? S.flujoHook(id, p) : showExpediente(id, p); }

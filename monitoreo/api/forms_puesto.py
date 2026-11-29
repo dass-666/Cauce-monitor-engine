@@ -1,0 +1,30 @@
+"""E12 · API: preparar un expediente de Monitor en el puesto Forms del laboratorio (ver autorrelleno/puesto_forms.py)."""
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field
+
+from ..autorrelleno import puesto_forms as pf
+from ..db import Database, utcnow
+from .deps import CurrentUser, current_user, get_db
+
+router = APIRouter(prefix="/api")
+
+
+class PrepararIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    perfil: str = Field(min_length=1, max_length=40)
+
+
+@router.get("/forms-puesto")
+def estado(user: CurrentUser = Depends(current_user)):
+    return pf.estado()
+
+
+@router.post("/expedientes/{eid}/forms-puesto/preparar")
+def preparar(eid: int, body: PrepararIn, request: Request, user: CurrentUser = Depends(current_user),
+             db: Database = Depends(get_db)):
+    try:
+        return pf.preparar(db, eid, body.perfil, user, utcnow(), ip=request.client.host if request.client else "")
+    except pf.Negado as e:
+        raise HTTPException(e.status, {"codigo": e.codigo, "mensaje": e.mensaje}) from e
