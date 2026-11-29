@@ -8,11 +8,13 @@ cuál y el resto se muestra.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import func, select
 
 from .. import entorno
-from ..db import Database, utcnow
+from ..db import Database
 from ..version import VERSION
 from .deps import CurrentUser, current_user, get_db
 
@@ -140,7 +142,7 @@ def resumen(request: Request, user: CurrentUser = Depends(current_user), db: Dat
     if not entorno.lab_enabled():
         return {"laboratorio": False}
     sch = getattr(request.app.state, "scheduler", None)
-    r = {"laboratorio": True, "hora": utcnow().isoformat(timespec="seconds"),
+    r = {"laboratorio": True, "hora": datetime.now(timezone.utc).isoformat(timespec="seconds"),
          "monitor": {"estado": "en_marcha", "version": VERSION, "planificador": bool(sch)},
          "red": _parte("red", _red, request), "forms": _parte("forms", _forms),
          "aislamiento": _parte("aislamiento", _aislamiento), "expedientes": _parte("expedientes", _expedientes, db, user),

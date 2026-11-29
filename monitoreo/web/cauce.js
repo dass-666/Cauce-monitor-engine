@@ -91,7 +91,7 @@ async function viewCauce() {
         exp.por_estado ? Object.entries(exp.por_estado).map(([k, v]) => `${v} ${k}`).join(" · ") : "")),
     h("div", { class: "section" }, card("Operaciones inciertas",
       h("p", {}, "Una operación incierta nunca se repite sola ni se convierte en una nueva: la resuelve una persona."),
-      table([{ t: "Dónde", f: (r) => h("b", {}, r[0]) }, { t: "Cuántas", num: true, f: (r) => num(r[1]) }, { t: "Cómo se resuelve", f: (r) => r[2] }], [
+      table([{ t: "Dónde", f: (r) => h("b", {}, r[0]) }, { t: "Cuántas", num: true, f: (r) => typeof r[1] === "number" ? num(r[1]) : r[1] }, { t: "Cómo se resuelve", f: (r) => r[2] }], [
         ["Citas en Monitor (confirmación sin respuesta)", exp.reservaciones_inciertas || 0, "Monitor pregunta al portal por la clave de la operación; si hay recuperación pendiente, la concilia un administrador."],
         ["Envíos en Forms (inciertos o interrumpidos)", ops ? ops.por_revisar : "—", ops ? "Se revisan en Forms; después «Comprobar resultado en Forms» en la ficha del expediente." : (forms.disponible ? "Forms no informó sus operaciones." : "Forms no está disponible.")],
         ["Sesiones de navegador (Network Engine)", red.requieren_persona || 0, "Pantalla Red → Revisiones pendientes."]]))),
