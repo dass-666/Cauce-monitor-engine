@@ -14,6 +14,7 @@ router = APIRouter(prefix="/api")
 class PrepararIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     perfil: str = Field(min_length=1, max_length=40)
+    por_etapas: bool = False          # E14: formulario de varias etapas
 
 
 @router.get("/forms-puesto")
@@ -25,7 +26,8 @@ def estado(user: CurrentUser = Depends(current_user)):
 def preparar(eid: int, body: PrepararIn, request: Request, user: CurrentUser = Depends(current_user),
              db: Database = Depends(get_db)):
     try:
-        return pf.preparar(db, eid, body.perfil, user, utcnow(), ip=request.client.host if request.client else "")
+        return pf.preparar(db, eid, body.perfil, user, utcnow(), ip=request.client.host if request.client else "",
+                           por_etapas=body.por_etapas)
     except pf.Negado as e:
         raise HTTPException(e.status, {"codigo": e.codigo, "mensaje": e.mensaje}) from e
 

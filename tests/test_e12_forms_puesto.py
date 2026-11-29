@@ -79,8 +79,13 @@ class FormsFalso:
                 exp = body.get("expediente") or {}
                 res = [{"field_key": f"tramite::{c['logico']}", "status": "ok", "expected": "NO DEBE SALIR", "actual": "x",
                         "detail": ""} for c in PERFIL["campos"] if c["ruta"] in exp]
+                extra = {}
+                if body.get("por_etapas"):        # E14: Forms recorre etapas y se detiene en la 2.ª
+                    extra["etapas"] = {"formato": "cauce.etapas.v1", "ruta": [{"etapa": 1}, {"etapa": 2}], "lista_para_envio": False,
+                                       "veredicto": {"veredicto": "NECESITA_PERSONA", "motivo": "CAMPO_OBLIGATORIO_NUEVO_SIN_DATO",
+                                                     "detalle": "Apareció un obligatorio sin dato.", "campos": ["tramite::rfc"], "etapa": 2}}
                 return self._json(200, {"report": {"ok": True, "results": res}, "faltan": [], "perfil": body.get("perfil"),
-                                        "estructura": {"coincide": True}, "envio_permitido": True})
+                                        "estructura": {"coincide": True}, "envio_permitido": True, **extra})
 
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
         self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
@@ -262,3 +267,20 @@ def test_e14_con_secreto_monitor_se_identifica_y_solo_envia_datos_a_quien_demues
     # 4. secreto ilegible o demasiado corto: falla cerrado
     f.write_text("corto", "utf-8")
     assert _preparar(lab, e["id"]).json()["detail"]["codigo"] == "FORMS_NO_AUTENTICADO"
+
+
+def test_e14_por_etapas_viaja_a_forms_y_el_veredicto_vuelve_sin_valores(lab, forms):
+    e = crear(lab)
+    r = lab.c.post(f"/api/expedientes/{e['id']}/forms-puesto/preparar", headers=lab.h, json={"perfil": "tramite_lab", "por_etapas": True})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert forms.recibido[-1].get("por_etapas") is True
+    assert d["por_etapas"] is True and d["veredicto"]["veredicto"] == "NECESITA_PERSONA" and d["veredicto"]["etapa"] == 2
+    assert d["veredicto"]["etapas"] == 2 and d["veredicto"]["campos"] == ["tramite::rfc"]
+    with lab.db.session() as s:
+        ev = s.scalars(select(ExpedienteEvento).where(ExpedienteEvento.expediente_id == e["id"],
+                                                      ExpedienteEvento.tipo == "FORMULARIO_PREPARADO")).all()
+    assert ev[-1].detalle["por_etapas"] is True and ev[-1].detalle["veredicto"] == "NECESITA_PERSONA"
+    # sin la casilla no se pide el recorrido por etapas y no hay veredicto
+    r = lab.c.post(f"/api/expedientes/{e['id']}/forms-puesto/preparar", headers=lab.h, json={"perfil": "tramite_lab"})
+    assert "por_etapas" not in forms.recibido[-1] and r.json()["veredicto"] is None

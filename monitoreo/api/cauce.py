@@ -132,6 +132,12 @@ def _atencion(r: dict) -> list[dict]:
         if ais.get("estado") == "DETENIDO" and (ais.get("ultimo_fin") or {}).get("motivo") not in (
                 None, "DETENIDO_POR_USUARIO", "MONITOR_SE_APAGA"):
             add("aviso", "El puesto Forms aislado se cerró: " + str(ais["ultimo_fin"]["motivo"]) + ".", "cauce")
+    if not forms.get("disponible") and "error" not in forms:
+        if ais.get("estado") == "ACTIVO":
+            add("grave", "El puesto Forms aislado consta abierto, pero Forms no responde como debe: "
+                + str(forms.get("motivo") or "sin detalle") + " Ciérrelo y ábralo de nuevo.", "cauce")
+        elif not ais.get("exigido") or ais.get("estado") != "DETENIDO":
+            add("aviso", "Forms no está disponible: " + str(forms.get("motivo") or "sin detalle"), "cauce")
     if exp.get("en_revision"):
         add("info", f"{exp['en_revision']} expediente(s) en revisión.", "expedientes")
     return out

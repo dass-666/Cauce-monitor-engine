@@ -156,6 +156,19 @@ async function showExpediente(id, paso) {
   await pintarFormsPuesto(formsBox, e);
 }
 
+// E14: con el puesto aislado, la dirección de Forms (con su testigo de sesión) la entrega Monitor a quien inició sesión.
+function abrirForms(url) {
+  const b = h("a", { href: url || "#", target: "_blank", rel: "noopener", id: "forms-abrir" }, "Abrir Forms");
+  b.addEventListener("click", async (ev) => {
+    ev.preventDefault();
+    const w = window.open("about:blank", "_blank");
+    let destino = url;
+    try { destino = (await api("/api/forms-puesto/seguro/abrir", { method: "POST" })).url; } catch (_) { /* sin aislar: la dirección normal */ }
+    if (w) { w.opener = null; w.location = destino; } else { location.href = destino; }
+  });
+  return b;
+}
+
 // E12 · El expediente pasa al puesto Forms del laboratorio sin archivos JSON: se elige un perfil APROBADO y Forms
 // abre el formulario, rellena y verifica. El envío sigue en Forms, según su modalidad. Solo laboratorio.
 const ESTADO_CAMPO = { ok: "b-ok", ok_normalizado: "b-ok", diferente: "b-bad", invalido: "b-bad", error: "b-bad", omitido: "b-warn" };
@@ -168,25 +181,39 @@ async function pintarFormsPuesto(box, e) {
   const otros = (st.perfiles || []).filter((p) => p.estado !== "aprobado");
   const sel = h("select", { id: "forms-perfil", "aria-label": "Perfil de formulario" },
     aprobados.map((p) => h("option", { value: p.archivo }, `${p.nombre || p.archivo} · ${p.url}`)));
+  // E14: se recuerda el último perfil y si era de varias etapas (con un solo perfil aprobado, no hay que elegir)
+  const recordado = localStorage.getItem("cauce.forms.perfil");
+  if (recordado && aprobados.some((p) => p.archivo === recordado)) sel.value = recordado;
+  const etapas = h("input", { type: "checkbox", id: "forms-etapas" });
+  etapas.checked = localStorage.getItem("cauce.forms.etapas." + sel.value) === "1";
+  sel.addEventListener("change", () => { etapas.checked = localStorage.getItem("cauce.forms.etapas." + sel.value) === "1"; });
   const out = h("div", { id: "forms-resultado", "aria-live": "polite" });
   const btn = h("button", { class: "btn primary", id: "btn-forms-preparar", disabled: aprobados.length ? null : true }, "Preparar en Forms");
   btn.addEventListener("click", async () => {
     btn.disabled = true;
     out.replaceChildren(h("p", { class: "muted" }, "Forms está abriendo el formulario, rellenando y verificando…"));
     try {
-      const r = await api(`/api/expedientes/${e.id}/forms-puesto/preparar`, { method: "POST", body: { perfil: sel.value } });
-      const ok = r.verificado && r.envio_permitido;
+      localStorage.setItem("cauce.forms.perfil", sel.value);
+      localStorage.setItem("cauce.forms.etapas." + sel.value, etapas.checked ? "1" : "0");
+      const r = await api(`/api/expedientes/${e.id}/forms-puesto/preparar`, { method: "POST", body: { perfil: sel.value, por_etapas: etapas.checked } });
+      const v = r.veredicto;
+      const persona = v && v.veredicto === "NECESITA_PERSONA";
+      const ok = r.verificado && r.envio_permitido && !persona;
       out.replaceChildren(...[
-        h("p", { id: "forms-veredicto" }, h("span", { class: "badge " + (ok ? "b-ok" : "b-bad") },
-          ok ? "Formulario rellenado y verificado" : r.ok ? "Rellenado con diferencias: no se puede enviar" : "No se preparó"),
+        h("p", { id: "forms-veredicto" }, h("span", { class: "badge " + (ok ? "b-ok" : persona ? "b-warn" : "b-bad") },
+          ok ? (v ? `Formulario de ${v.etapas} etapa(s) rellenado y verificado` : "Formulario rellenado y verificado")
+            : persona ? "Forms se detuvo: necesita a una persona" : r.ok ? "Rellenado con diferencias: no se puede enviar" : "No se preparó"),
           r.motivo ? " " + r.motivo : ""),
+        persona ? h("p", { id: "forms-etapa-motivo" }, `Etapa ${v.etapa || "?"}: ${v.detalle || v.motivo}` +
+          (v.campos && v.campos.length ? ` (campos: ${v.campos.join(", ")})` : "") +
+          ". Revise la ventana de Forms; Forms no pulsa «Siguiente» ni envía mientras tanto.") : null,
         r.faltan && r.faltan.length ? h("p", { class: "error" }, "Faltan datos en el expediente: " + r.faltan.join(", ")) : null,
         r.campos && r.campos.length ? h("ul", { class: "timeline" }, r.campos.map((c) => h("li", {},
           h("span", { class: "badge " + (ESTADO_CAMPO[c.estado] || "") }, c.estado), " ", c.campo, c.detalle ? h("span", { class: "muted" }, " · " + c.detalle) : null))) : null,
         h("p", { class: "muted" }, `Datos que salieron de Monitor: ${(r.enviados || []).join(", ") || "ninguno"} (solo los que usa el perfil).`),
         h("p", {}, ok ? "Siguiente paso en Forms: revise la ventana y envíe según la modalidad activa" +
           (st.modalidad ? ` (ahora: ${st.modalidad})` : "") + ". " : "",
-          h("a", { href: r.forms_url, target: "_blank", rel: "noopener" }, "Abrir Forms"))].filter(Boolean));
+          abrirForms(r.forms_url))].filter(Boolean));
     } catch (err) {
       out.replaceChildren(h("p", { class: "error", id: "forms-veredicto" }, "⚠ " + err.message));
     } finally { btn.disabled = aprobados.length ? null : true; }
@@ -210,7 +237,8 @@ async function pintarFormsPuesto(box, e) {
   box.replaceChildren(...[titulo,
     h("p", { class: "muted" }, "Elige un perfil aprobado. Solo viajan al puesto Forms de este equipo los datos que ese perfil usa, " +
       "y solo con el consentimiento vigente. Forms no envía nada todavía."),
-    aprobados.length ? h("div", { class: "form" }, field("Perfil", sel), btn) :
+    aprobados.length ? h("div", { class: "form" }, field("Perfil", sel),
+      h("label", { class: "check" }, etapas, " Formulario de varias etapas (Forms avanza con «Siguiente» y se detiene si necesita a una persona)"), btn) :
       h("p", { class: "muted" }, "No hay perfiles aprobados en Forms. Apruebe uno en la sección «P» de Forms."),
     otros.length ? h("p", { class: "muted" }, "Sin aprobar: " + otros.map((p) => `${p.archivo} (${p.estado})`).join(", ")) : null,
     out, h("div", { class: "actions" }, btnConc), conc].filter(Boolean));   // replaceChildren no ignora null (lo pintaría como «null»)

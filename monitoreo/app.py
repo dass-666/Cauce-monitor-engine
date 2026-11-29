@@ -21,6 +21,24 @@ from .security import hash_password
 from .version import VERSION  # v2.2.1: una sola fuente de la versión (antes "2.0.0-dev" fijo aquí)
 
 log = logging.getLogger("monitoreo")
+
+
+class SinConsulta(logging.Filter):
+    """E14 (revisión de seguridad, hallazgo 10): el registro de accesos guarda la ruta SIN la parte de consulta.
+    Las búsquedas (`/api/requests?q=<nombre del titular>`) y cualquier otro parámetro podían acabar en
+    data/logs/monitoreo.log con datos de personas. Solo se toca el registro: la petición llega entera a la API."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        a = record.args
+        if isinstance(a, tuple) and len(a) >= 3 and isinstance(a[2], str) and "?" in a[2]:
+            record.args = (*a[:2], a[2].split("?", 1)[0] + "?…", *a[3:])
+        return True
+
+
+def proteger_registro_de_accesos() -> None:
+    lg = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, SinConsulta) for f in lg.filters):
+        lg.addFilter(SinConsulta())
 WEB_DIR = Path(__file__).parent / "web"
 
 
@@ -90,6 +108,7 @@ def create_app(db_url: str | None = None, start_engine: bool | None = None, seed
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        proteger_registro_de_accesos()      # después de que uvicorn configure sus registros
         try:
             generated = bootstrap(db, seed, production=production)
         except entorno.ConfigError as e:

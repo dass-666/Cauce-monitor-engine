@@ -186,7 +186,18 @@ def _exigir_puesto_aislado() -> None:
         raise Negado("PUESTO_NO_AISLADO", "La dirección del puesto Forms configurada no es la del puesto aislado.", 409)
 
 
-def preparar(db, eid: int, perfil: str, user, now: datetime, ip: str = "") -> dict:
+def _veredicto(r) -> dict | None:
+    """E14: el veredicto de Forms para formularios de varias etapas (sin valores: código, motivo, etapa, NOMBRES de campos)."""
+    e = (r or {}).get("etapas") if isinstance(r, dict) else None
+    v = (e or {}).get("veredicto") if isinstance(e, dict) else None
+    if not isinstance(v, dict):
+        return None
+    return {"veredicto": v.get("veredicto"), "motivo": v.get("motivo"), "detalle": str(v.get("detalle") or "")[:200],
+            "etapa": v.get("etapa"), "campos": [str(c)[:80] for c in (v.get("campos") or [])][:10],
+            "etapas": len(e.get("ruta") or e.get("etapas") or []), "lista_para_envio": bool(e.get("lista_para_envio"))}
+
+
+def preparar(db, eid: int, perfil: str, user, now: datetime, ip: str = "", por_etapas: bool = False) -> dict:
     if not entorno.lab_enabled():
         raise Negado("SOLO_LABORATORIO", "Preparar en Forms desde Monitor solo existe en el laboratorio.", 403)
     if url_puesto() is None:
@@ -213,7 +224,10 @@ def preparar(db, eid: int, perfil: str, user, now: datetime, ip: str = "") -> di
             m = cs.motivo_bloqueo(s, exp, now)
             raise Negado(m["codigo"], m["mensaje"])
         datos, codigo = _plano(exp, rutas), exp.codigo
-    st, r = _pedir("POST", "/api/expediente/preparar", {"perfil": perfil, "expediente": datos}, tiempo=TIEMPO_S)
+    cuerpo = {"perfil": perfil, "expediente": datos}
+    if por_etapas:
+        cuerpo["por_etapas"] = True          # Forms avanza con «Siguiente» y se detiene si necesita a una persona
+    st, r = _pedir("POST", "/api/expediente/preparar", cuerpo, tiempo=TIEMPO_S)
     ok = st == 200 and isinstance(r, dict)
     faltan = list((r or {}).get("faltan") or []) if ok else []
     campos = []
@@ -227,9 +241,12 @@ def preparar(db, eid: int, perfil: str, user, now: datetime, ip: str = "") -> di
                  "envio_permitido": bool(ok and r.get("envio_permitido")), "faltan": faltan,
                  "estructura_coincide": (r.get("estructura") or {}).get("coincide") if ok else None,
                  "campos": campos, "enviados": sorted(datos), "forms_url": url_puesto() + "/",
-                 "motivo": None if ok else _detalle_forms(r)}
+                 "motivo": None if ok else _detalle_forms(r),
+                 "por_etapas": bool(por_etapas), "veredicto": _veredicto(r) if ok else None}
     with db.session() as s:
+        v = resultado["veredicto"] or {}
         ex.evento(s, eid, "FORMULARIO_PREPARADO", user.username, now, via="forms_puesto", perfil=perfil, ok=ok,
+                  por_etapas=bool(por_etapas), veredicto=v.get("veredicto"), motivo_veredicto=v.get("motivo"),
                   verificado=resultado["verificado"], envio_permitido=resultado["envio_permitido"], faltan=faltan,
                   datos=sorted(datos), forms_status=st)
         security.audit(s, user.username, "forms_puesto_preparar", codigo,

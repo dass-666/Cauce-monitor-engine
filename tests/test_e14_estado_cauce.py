@@ -110,3 +110,10 @@ def test_la_pantalla_esta_registrada_y_solo_escribe_en_el_puesto_aislado():
     escrituras = set(re.findall(r'api\(([^)]*method: "POST"[^)]*)\)', js))
     assert escrituras and all("/api/forms-puesto/seguro/" in x for x in escrituras)   # abrir, cerrar y pedir la dirección
     assert "innerHTML" not in js
+
+
+def test_forms_caido_con_el_puesto_abierto_no_dice_nada_pendiente(lab, forms, monkeypatch):  # noqa: F811
+    forms.cerrar()
+    monkeypatch.setattr(ps, "estado", lambda env=None: {"estado": "ACTIVO", "exigido": False, "firma": {}, "proxy": {}})
+    d = resumen(lab)
+    assert any(a["nivel"] == "grave" and "no responde" in a["texto"] for a in d["atencion"]), d["atencion"]
