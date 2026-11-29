@@ -139,7 +139,11 @@ def test_solo_viajan_los_datos_del_perfil_y_no_quedan_valores_en_monitor(lab, fo
     assert len(ev) == 1 and ev[0].detalle["via"] == "forms_puesto" and ev[0].detalle["ok"] is True
     texto = json.dumps([ev[0].detalle] + [a.detail for a in au], ensure_ascii=False)
     for v in enviado["expediente"].values():
-        assert str(v) not in texto                                           # nunca valores, solo nombres de campos
+        # nunca valores, solo nombres de campos. Se busca el VALOR como dato JSON: con una subcadena, «alta» (tipo de
+        # trámite) aparecía dentro de la clave «faltan» y la prueba fallaba según qué expediente le tocara.
+        assert json.dumps(v, ensure_ascii=False) not in texto, v
+        if len(str(v)) >= 6:
+            assert str(v) not in texto, v
 
 
 def test_sin_consentimiento_no_sale_nada(lab, forms):
