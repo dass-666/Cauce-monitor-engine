@@ -90,12 +90,21 @@ def _detalle_forms(cuerpo) -> str:
     return str(d or "sin detalle")[:300]
 
 
+def _aislado() -> dict:
+    from . import puesto_seguro as ps
+    return {"exigido": ps.exigido(), "activo": ps.activo()}
+
+
 def estado() -> dict:
     """Para la ficha del expediente: si el puesto está disponible y qué perfiles tiene (sin datos personales)."""
     if not entorno.lab_enabled():
         return {"disponible": False, "motivo": "Solo en laboratorio."}
     if url_puesto() is None:
         return {"disponible": False, "motivo": "El puesto Forms del laboratorio no está configurado en este Monitor."}
+    ais_ = _aislado()
+    if ais_["exigido"] and not ais_["activo"]:
+        return {"disponible": False, "aislado": ais_, "motivo": "El puesto Forms aislado no está abierto. Un "
+                "administrador lo abre desde «Estado de Cauce»."}
     try:
         st, perfiles = _pedir("GET", "/api/perfiles-formulario")
         _, modalidad = _pedir("GET", "/api/modalidad")
@@ -103,7 +112,7 @@ def estado() -> dict:
         return {"disponible": False, "motivo": e.mensaje}
     if st != 200 or not isinstance(perfiles, list):
         return {"disponible": False, "motivo": f"Forms respondió {st} al pedir sus perfiles."}
-    return {"disponible": True, "url": url_puesto() + "/",
+    return {"disponible": True, "url": url_puesto() + "/", "aislado": _aislado(),
             "modalidad": (modalidad or {}).get("modalidad") if isinstance(modalidad, dict) else None,
             "perfiles": [{"archivo": p.get("archivo"), "nombre": p.get("nombre"), "url": p.get("url"),
                           "estado": p.get("estado")} for p in perfiles if isinstance(p, dict)]}
@@ -121,6 +130,20 @@ def _plano(exp: Expediente, rutas: set[str]) -> dict:
     return out
 
 
+def _exigir_puesto_aislado() -> None:
+    """E14: con MONITOREO_PUESTO_SEGURO=1 ningún dato sale hacia un Forms que no arrancó Monitor por la puerta de
+    seguridad (firma vigente + sonda como la cuenta + proxy con credencial temporal) y que sigue ACTIVO en su puerto."""
+    from . import puesto_seguro as ps
+    if not ps.exigido():
+        return
+    if not ps.activo():
+        raise Negado("PUESTO_NO_AISLADO", "El puesto Forms aislado no está activo: ábralo desde «Estado de Cauce» "
+                     "(Monitor comprueba el aislamiento y lo arranca con la cuenta restringida).", 409)
+    u = urlsplit(url_puesto() or "")
+    if u.port != ps.puerto_forms():
+        raise Negado("PUESTO_NO_AISLADO", "La dirección del puesto Forms configurada no es la del puesto aislado.", 409)
+
+
 def preparar(db, eid: int, perfil: str, user, now: datetime, ip: str = "") -> dict:
     if not entorno.lab_enabled():
         raise Negado("SOLO_LABORATORIO", "Preparar en Forms desde Monitor solo existe en el laboratorio.", 403)
@@ -128,6 +151,7 @@ def preparar(db, eid: int, perfil: str, user, now: datetime, ip: str = "") -> di
         raise Negado("FORMS_NO_CONFIGURADO", "El puesto Forms del laboratorio no está configurado en este Monitor.", 503)
     if not _PERFIL.fullmatch(perfil or ""):
         raise Negado("PERFIL_INVALIDO", "Nombre de perfil no válido.", 422)
+    _exigir_puesto_aislado()
     # 5 (primero la consulta a Forms, que no lleva datos): qué datos usa el perfil y si está aprobado
     st, det = _pedir("GET", "/api/perfiles-formulario/" + quote(perfil))
     if st != 200 or not isinstance(det, dict):

@@ -295,6 +295,22 @@ def comprobar_aislamiento(cfg: Config) -> dict | None:
     Sin modo aislado devuelve None (laboratorio como antes). Falla cerrado con Negado."""
     if cfg.aislamiento is None:
         return None
+    from . import puesto_seguro as ps
+    if ps.ocupado():                  # la sonda termina los procesos de la cuenta: cerraría el puesto aislado abierto
+        raise Negado("PUESTO_AISLADO_ABIERTO", "El puesto Forms aislado está abierto: ciérrelo antes de usar el "
+                     "autorrellenado de Ventanilla.")
+    if ps.exigido():                  # E14: además de la sonda, el resultado firmado por una persona y vigente
+        from ..conector import aislamiento as _ais
+        informe: dict = {}
+
+        def _sonda(*a):
+            informe.update(al.verificar(*a) or {})
+            return informe
+        ok, motivo = _ais.puede_lanzar({**os.environ, _ais.VARIABLE_PYTHON: cfg.comando[0],
+                                        _ais.VARIABLE_FORMS: cfg.cwd or ""}, verificar_ahora=_sonda)
+        if not ok:
+            raise Negado("AISLAMIENTO_NO_VERIFICADO", motivo[:300], 409)
+        return informe
     try:
         return al.verificar(cfg.aislamiento, cfg.comando[0], _cwd(cfg), cfg.env, cfg.cwd)
     except al.ErrorAislamiento as e:

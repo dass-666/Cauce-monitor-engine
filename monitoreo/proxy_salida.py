@@ -68,6 +68,8 @@ class Sesion:
     tuneles: set = field(default_factory=set)
 
 
+MAX_EVENTOS = 500
+
 class ProxySalida:
     def __init__(self, dominios: Iterable[str], *, puerto: int = 0, registro: Path | None = None,
                  resolver: Callable[[str, int], list[str]] = resolver_sistema,
@@ -165,6 +167,8 @@ class ProxySalida:
     def _anotar(self, **ev):
         ev = {"t": time.strftime("%Y-%m-%dT%H:%M:%S"), **ev}
         self.eventos.append(ev)
+        if len(self.eventos) > MAX_EVENTOS:           # el proxy puede vivir horas: la copia en memoria no crece sin fin
+            del self.eventos[:len(self.eventos) - MAX_EVENTOS]
         if self.registro:
             with open(self.registro, "a", encoding="utf-8") as f:
                 f.write(json.dumps(ev, ensure_ascii=False) + "\n")

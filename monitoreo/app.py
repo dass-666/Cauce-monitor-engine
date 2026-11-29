@@ -119,6 +119,12 @@ def create_app(db_url: str | None = None, start_engine: bool | None = None, seed
                 _ad.al_arrancar()
             except Exception:  # noqa: BLE001 - la comprobación de cada lanzamiento vuelve a hacerlo y falla cerrada
                 log.exception("autorrelleno: limpieza de procesos de la cuenta del conector al arrancar falló")
+        if (os.environ.get("MONITOREO_PUESTO_SEGURO") or "").strip() == "1":   # E14: puesto Forms aislado
+            try:
+                from .autorrelleno import puesto_seguro as _ps
+                _ps.al_arrancar()
+            except Exception:  # noqa: BLE001 - el arranque del puesto vuelve a comprobarlo y falla cerrado
+                log.exception("puesto aislado: limpieza de procesos de la cuenta del conector al arrancar falló")
         # Laboratorio de autorrellenado: un autorrellenado que estaba abierto cuando Monitor murió de golpe se cierra en
         # su historial como INTERRUMPIDO (y su operación exige motivo para volver a abrir el formulario).
         if (os.environ.get("MONITOREO_AUTORRELLENO_LAB") or "").strip().lower() in ("1", "true", "si", "sí", "yes"):
@@ -149,6 +155,8 @@ def create_app(db_url: str | None = None, start_engine: bool | None = None, seed
         if app.state.red is not None:
             app.state.red.detener()
         import sys as _sys
+        if "monitoreo.autorrelleno.puesto_seguro" in _sys.modules:   # E14: cierra Forms aislado, revoca y para el proxy
+            _sys.modules["monitoreo.autorrelleno.puesto_seguro"].apagar()
         if "monitoreo.autorrelleno.adaptador" in _sys.modules:   # solo laboratorio: no deja Forms abierto al parar
             _sys.modules["monitoreo.autorrelleno.adaptador"].apagar()
         if app.state.supervisor is not None:

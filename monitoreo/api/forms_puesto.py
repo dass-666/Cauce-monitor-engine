@@ -36,3 +36,36 @@ def conciliar(eid: int, request: Request, user: CurrentUser = Depends(current_us
         return pf.conciliar(db, eid, user, utcnow(), ip=request.client.host if request.client else "")
     except pf.Negado as e:
         raise HTTPException(e.status, {"codigo": e.codigo, "mensaje": e.mensaje}) from e
+
+
+# ------------------------------------------------------------------------------------------- E14: puesto aislado
+def _seguro():
+    from ..autorrelleno import puesto_seguro   # perezoso: fuera del laboratorio no se importa nada del lanzamiento
+    return puesto_seguro
+
+
+def _admin(user: CurrentUser) -> None:
+    if not user.is_admin:
+        raise HTTPException(403, {"codigo": "SOLO_ADMINISTRADOR",
+                                  "mensaje": "Solo un administrador abre o cierra el puesto aislado."})
+
+
+@router.get("/forms-puesto/seguro")
+def seguro_estado(user: CurrentUser = Depends(current_user)):
+    return _seguro().estado()
+
+
+@router.post("/forms-puesto/seguro/arrancar")
+def seguro_arrancar(user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
+    _admin(user)
+    ps = _seguro()
+    try:
+        return ps.arrancar(db, user.username)
+    except ps.Negado as e:
+        raise HTTPException(e.status, {"codigo": e.codigo, "mensaje": e.mensaje}) from e
+
+
+@router.post("/forms-puesto/seguro/detener")
+def seguro_detener(user: CurrentUser = Depends(current_user)):
+    _admin(user)
+    return _seguro().detener()
