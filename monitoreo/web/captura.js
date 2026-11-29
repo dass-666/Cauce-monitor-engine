@@ -176,7 +176,7 @@ async function pintarFormsPuesto(box, e) {
     try {
       const r = await api(`/api/expedientes/${e.id}/forms-puesto/preparar`, { method: "POST", body: { perfil: sel.value } });
       const ok = r.verificado && r.envio_permitido;
-      out.replaceChildren(
+      out.replaceChildren(...[
         h("p", { id: "forms-veredicto" }, h("span", { class: "badge " + (ok ? "b-ok" : "b-bad") },
           ok ? "Formulario rellenado y verificado" : r.ok ? "Rellenado con diferencias: no se puede enviar" : "No se preparó"),
           r.motivo ? " " + r.motivo : ""),
@@ -186,21 +186,19 @@ async function pintarFormsPuesto(box, e) {
         h("p", { class: "muted" }, `Datos que salieron de Monitor: ${(r.enviados || []).join(", ") || "ninguno"} (solo los que usa el perfil).`),
         h("p", {}, ok ? "Siguiente paso en Forms: revise la ventana y envíe según la modalidad activa" +
           (st.modalidad ? ` (ahora: ${st.modalidad})` : "") + ". " : "",
-          h("a", { href: r.forms_url, target: "_blank", rel: "noopener" }, "Abrir Forms")));
-      reabrirTrasForms(e);
+          h("a", { href: r.forms_url, target: "_blank", rel: "noopener" }, "Abrir Forms"))].filter(Boolean));
     } catch (err) {
       out.replaceChildren(h("p", { class: "error", id: "forms-veredicto" }, "⚠ " + err.message));
     } finally { btn.disabled = aprobados.length ? null : true; }
   });
-  box.replaceChildren(titulo,
+  box.replaceChildren(...[titulo,
     h("p", { class: "muted" }, "Elige un perfil aprobado. Solo viajan al puesto Forms de este equipo los datos que ese perfil usa, " +
       "y solo con el consentimiento vigente. Forms no envía nada todavía."),
     aprobados.length ? h("div", { class: "form" }, field("Perfil", sel), btn) :
       h("p", { class: "muted" }, "No hay perfiles aprobados en Forms. Apruebe uno en la sección «P» de Forms."),
     otros.length ? h("p", { class: "muted" }, "Sin aprobar: " + otros.map((p) => `${p.archivo} (${p.estado})`).join(", ")) : null,
-    out);
+    out].filter(Boolean));   // replaceChildren no ignora null (lo pintaría como «null»)
 }
-function reabrirTrasForms(e) { /* el historial del expediente ya tiene el evento FORMULARIO_PREPARADO al recargar la ficha */ }
 
 // v2.0: la ventanilla pinta el mismo flujo dentro de su pantalla; tras cada acción se vuelve a pintar ahí.
 function reabrirExp(id, p) { return S.flujoHook ? S.flujoHook(id, p) : showExpediente(id, p); }
