@@ -83,6 +83,10 @@ def entorno(base: dict | None = None) -> dict:
     """Entorno para lanzar Node/Playwright: si la variable no está definida y la instalación tiene
     su propia carpeta `.browsers` con Chromium, la fija. Nunca pisa un valor ya definido."""
     env = dict(os.environ if base is None else base)
+    if base is None:
+        # E14 (revisión de seguridad): Node y Chromium abren páginas; no deben heredar la configuración de Monitor
+        # (clave de sesión, contraseña inicial, URL de la base, tokens: todo lo que `.env` vuelca como MONITOREO_*).
+        env = {k: v for k, v in env.items() if not k.upper().startswith("MONITOREO_")}
     if not (env.get(VARIABLE) or "").strip() and _tiene_chromium(carpeta_local()):
         env[VARIABLE] = str(carpeta_local())
     return env

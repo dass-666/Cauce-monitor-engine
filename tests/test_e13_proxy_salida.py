@@ -136,3 +136,15 @@ def test_registro_sin_contenido(proxy):
                                         ("::ffff:127.0.0.1", False), ("0.0.0.0", False), ("224.0.0.1", False)])
 def test_clasificacion_de_direcciones(ip, publica):
     assert direccion_publica(ip) is publica
+
+
+@pytest.mark.parametrize("host", ["a" * 70 + ".permitido.example", "a..permitido.example", "-x.permitido.example",
+                                  "permitido.example..", "esp acio.permitido.example"])
+def test_e14_nombre_de_host_mal_formado_se_rechaza_con_respuesta_y_registro(host):
+    """Revisión de seguridad E14: una etiqueta de más de 63 caracteres o vacía hacía lanzar UnicodeError al resolvedor;
+    el hilo moría sin responder y sin dejar registro. Ahora: 403 HOST_NO_VALIDO y evento."""
+    def resolver(h, p):
+        raise UnicodeError("label too long")
+    px = ProxySalida(["permitido.example"], resolver=resolver)
+    assert px._decidir("CONNECT", f"{host}:443")[:2] == (403, "HOST_NO_VALIDO")
+    assert px._decidir("CONNECT", "www.permitido.example:443")[:2] == (502, "DNS_SIN_RESPUESTA")   # ya no tumba el hilo

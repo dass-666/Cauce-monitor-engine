@@ -127,6 +127,13 @@ def observadores(request: Request, user: CurrentUser = Depends(require_admin), d
             "observadores": sup.estado()["observadores"] if sup else []}
 
 
+def _auditar(db: Database, user: CurrentUser, accion: str, objetivo: str, detalle: dict) -> None:
+    """E14 (revisión de seguridad): alta y baja de observadores y fuentes web quedan en la auditoría."""
+    from ..security import audit
+    with db.session() as s:
+        audit(s, user.username, accion, objetivo, detalle)
+
+
 @router.post("/observador")
 def iniciar_observador(body: ObservadorIn, request: Request, user: CurrentUser = Depends(require_admin),
                        db: Database = Depends(get_db)):
@@ -137,6 +144,7 @@ def iniciar_observador(body: ObservadorIn, request: Request, user: CurrentUser =
                       user.username, utcnow())
     if c["ya_existia"]:
         raise HTTPException(409, "Ya hay un observador para esa sucursal y trámite")
+    _auditar(db, user, "observador_configurado", c["clave"], {"sucursal": body.sucursal, "tramite": body.tramite})
     r = sup.ciclo(utcnow())
     if c["clave"] in r["fallidos"]:
         cfg = next((x for x in ob.listar_config(db) if x["clave"] == c["clave"]), c)
@@ -162,6 +170,7 @@ def simular_caida(request: Request, user: CurrentUser = Depends(require_admin)):
 def detener_observadores(request: Request, user: CurrentUser = Depends(require_admin), db: Database = Depends(get_db)):
     from ..planificador import observador as ob
     n = ob.desactivar(db, user.username, utcnow())
+    _auditar(db, user, "observadores_detenidos", "", {"detenidos": n})
     sup = getattr(request.app.state, "supervisor", None)
     if sup is not None:
         sup.ciclo(utcnow())
@@ -215,6 +224,7 @@ def crear_fuente_web(body: FuenteWebIn, request: Request, user: CurrentUser = De
         _fuente_invalida(e)
     if c["ya_existia"]:
         raise HTTPException(409, "Ya hay una fuente activa con ese nombre")
+    _auditar(db, user, "fuente_web_creada", c["clave"], {"nombre": body.nombre if hasattr(body, "nombre") else None})
     r = sup.ciclo(utcnow())
     if c["clave"] in r["fallidos"]:
         raise HTTPException(503, "no se pudo iniciar el observador de la fuente")
@@ -228,6 +238,7 @@ def detener_fuente_web(nombre: str, request: Request, user: CurrentUser = Depend
     from ..planificador import fuentes_web as fw
     from ..planificador import observador as ob
     n = ob.desactivar(db, user.username, utcnow(), clave=fw.clave(nombre))
+    _auditar(db, user, "fuente_web_detenida", fw.clave(nombre), {"detenidos": n})
     sup = getattr(request.app.state, "supervisor", None)
     if sup is not None:
         sup.ciclo(utcnow())

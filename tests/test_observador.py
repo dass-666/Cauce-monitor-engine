@@ -109,7 +109,10 @@ def test_detecta_dia_nuevo_y_que_desaparece_sin_recargar_con_ambas_estrategias(e
     e = ev[0]
     assert e.sucursal == "NOR-1" and e.tramite == "alta" and e.estado == "DISPONIBLE"
     assert e.evidencia.get("sha256") and (e.evidencia.get("html") or e.evidencia.get("imagen"))
-    latencia = e.detectado_en.timestamp() - t0
+    # detectado_en se guarda en UTC sin zona: fuera de UTC (la MSI está en UTC-6) .timestamp() lo tomaba como hora local
+    from datetime import timezone as _tz
+    det = e.detectado_en if e.detectado_en.tzinfo else e.detectado_en.replace(tzinfo=_tz.utc)
+    latencia = det.timestamp() - t0
     assert -1 < latencia < 5, latencia
     # la página NO se recargó: una sola apertura (INICIAL por estrategia)
     assert sum(1 for x in o.lineas if x.get("tipo") == "INICIAL") == 2

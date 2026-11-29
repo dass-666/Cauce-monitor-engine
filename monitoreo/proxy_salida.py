@@ -21,6 +21,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import re
 import secrets
 import select
 import socket
@@ -69,6 +70,7 @@ class Sesion:
 
 
 MAX_EVENTOS = 500
+_HOST = re.compile(r"^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\.?$")
 
 class ProxySalida:
     def __init__(self, dominios: Iterable[str], *, puerto: int = 0, registro: Path | None = None,
@@ -151,11 +153,13 @@ class ProxySalida:
             return 403, "PUERTO_NO_PERMITIDO", None
         if es_ip_literal(host):
             return 403, "IP_LITERAL", None
+        if not _HOST.match(host.lower()):
+            return 403, "HOST_NO_VALIDO", None      # etiquetas vacías o de más de 63: el resolvedor lanzaba UnicodeError
         if not self.autorizado(host):
             return 403, "DOMINIO_NO_AUTORIZADO", None
         try:
             ips = self._resolver(host, PUERTO_DESTINO)
-        except OSError:
+        except (OSError, UnicodeError, ValueError):
             return 502, "DNS_SIN_RESPUESTA", None
         if not ips:
             return 502, "DNS_SIN_RESPUESTA", None
