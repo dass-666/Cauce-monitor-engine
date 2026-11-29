@@ -662,3 +662,70 @@ def test_v17_supervision_agrupada_da_las_mismas_cifras_que_por_operador(lab):
                 est.get("RECHAZADA", 0) + est.get("DECLINADA", 0), est.get("EXPIRADA", 0), est.get("CANCELADA", 0)), o.name
             assert (f["sin_atencion"], f["expedientes"], f["reasignaciones"], f["errores"]) == (sin, exps, reas, errs), o.name
     assert sum(f["reasignaciones"] for f in ops.values()) >= 1 and sum(f["errores"] for f in ops.values()) == 1
+
+
+def test_e14_confirmacion_en_vuelo_tras_la_redistribucion_no_deja_el_expediente_al_operador(lab, monkeypatch):
+    """CI v1.7 (run 46307154563): el operador deja de responder con una petición ya enviada; un administrador le
+    redistribuye el trabajo y DESPUÉS llega su «confirmar». Antes se confirmaba igualmente (y con el portal sin
+    responder el expediente quedaba en verificación con ese operador). Ahora: 409 y el expediente vuelve a la cola."""
+    from datetime import timedelta
+    from monitoreo.db import utcnow
+    from monitoreo.models import Reservacion
+    eid, u, h = asignado(lab)
+    rid, _ = lab.hasta_fecha(eid, h)
+    with lab.db.session() as s:
+        e = s.get(Expediente, eid)
+        oid = e.operator_id
+        aid = s.scalar(select(Assignment.id).where(Assignment.request_id == e.request_id,
+                                                   Assignment.status.in_(["ACTIVA", "EN_PROCESO"])))
+        s.get(Operator, oid).visto_en = utcnow() - timedelta(hours=2)
+    r = lab.c.post(f"/api/supervision/operadores/{oid}/redistribuir", headers=lab.h,
+                   json={"confirmo": True, "motivo": "no responde", "incluir_en_proceso": True}).json()
+    assert any(x["asignacion"] == aid for x in r["liberadas"]), r
+    r = lab.c.post(f"/api/reservaciones/{rid}/confirmar", headers=h, json={"confirmo": True})
+    assert r.status_code in (404, 409), r.text                  # una petición NUEVA ya no ve la reservación
+    # La que estaba en vuelo ya había pasado la comprobación de visibilidad (antes de la redistribución) y llega a
+    # la sentencia que la pasa a CONFIRMANDO después: esa sentencia es la que debe negarse.
+    from monitoreo.captura import reservaciones as rs
+    original = rs._res_visible
+
+    def ya_comprobada(s, res_id, user):
+        return s.get(Reservacion, res_id)
+    monkeypatch.setattr(rs, "_res_visible", ya_comprobada)
+    r = lab.c.post(f"/api/reservaciones/{rid}/confirmar", headers=h, json={"confirmo": True})
+    monkeypatch.setattr(rs, "_res_visible", original)
+    assert r.status_code == 409 and "ya no está asignado" in r.text, r.text
+    lab.ciclo()
+    with lab.db.session() as s:
+        assert s.get(Reservacion, rid).estado not in ("CONFIRMANDO", "EN_VERIFICACION", "CONFIRMADA")
+        e = s.get(Expediente, eid)
+        assert not (e.estado in ("ASIGNADO", "CAPTURA_EN_PROCESO", "RESERVACION_PENDIENTE") and e.operator_id in (None, oid))
+
+
+def test_e14_redistribuir_y_confirmar_a_la_vez_nunca_liberan_una_confirmacion_en_curso(lab, monkeypatch):
+    """El orden contrario: la confirmación empieza justo después de que la redistribución mirara si había una.
+    La comprobación se repite dentro de la transacción que libera: la asignación NO se libera."""
+    from datetime import timedelta
+    from monitoreo.db import utcnow
+    from monitoreo.engine import assignment as asg
+    from monitoreo.models import Reservacion
+    eid, u, h = asignado(lab)
+    rid, _ = lab.hasta_fecha(eid, h)
+    with lab.db.session() as s:
+        e = s.get(Expediente, eid)
+        oid, req = e.operator_id, e.request_id
+        aid = s.scalar(select(Assignment.id).where(Assignment.request_id == req, Assignment.status.in_(["ACTIVA", "EN_PROCESO"])))
+        s.get(Operator, oid).visto_en = utcnow() - timedelta(hours=2)
+    original = asg.reject_assignment
+
+    def con_confirmacion_entre_medias(*a, **kw):     # el operador pasa a CONFIRMANDO justo antes de liberar
+        with lab.db.session() as s:
+            s.get(Reservacion, rid).estado = "CONFIRMANDO"
+        return original(*a, **kw)
+    monkeypatch.setattr(asg, "reject_assignment", con_confirmacion_entre_medias)
+    r = lab.c.post(f"/api/supervision/operadores/{oid}/redistribuir", headers=lab.h,
+                   json={"confirmo": True, "motivo": "no responde", "incluir_en_proceso": True}).json()
+    assert all(x["asignacion"] != aid for x in r["liberadas"])
+    assert any(x.get("asignacion") == aid and "confirmación" in x["motivo"] for x in r["no_liberadas"]), r
+    with lab.db.session() as s:
+        assert s.get(Assignment, aid).status in ("ACTIVA", "EN_PROCESO")

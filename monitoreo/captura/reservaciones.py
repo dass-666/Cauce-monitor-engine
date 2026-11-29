@@ -31,7 +31,7 @@ from __future__ import annotations
 import logging
 from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from .. import conexiones, proveedor, recuperacion
@@ -54,6 +54,7 @@ CONFIRMADA, RECHAZADA, EXPIRADA, CANCELADA = "CONFIRMADA", "RECHAZADA", "EXPIRAD
 VIVAS = (PREPARADA, DATOS_ENVIADOS, RETENIDA, FECHA_ELEGIDA, CONFIRMANDO, EN_VERIFICACION)
 LISTAS_PARA_CONFIRMAR = (RETENIDA, FECHA_ELEGIDA)
 BLOQUEANTES = (RETENIDA, CONFIRMANDO, EN_VERIFICACION)    # hay (o puede haber) algo en el portal
+ASIGNACION_RETIRADA = ("DECLINADA", "RECHAZADA", "EXPIRADA")   # el trabajo ya no es de ese operador
 GRUPO = {PREPARADA: "en_proceso", DATOS_ENVIADOS: "en_proceso", RETENIDA: "pendiente", FECHA_ELEGIDA: "pendiente",
          CONFIRMANDO: "pendiente", EN_VERIFICACION: "verificacion", CONFIRMADA: "confirmado", RECHAZADA: "fallido",
          EXPIRADA: "fallido", CANCELADA: "fallido"}
@@ -582,6 +583,14 @@ def confirmar(db: Database, res_id: int, user, now: datetime, confirmo: bool) ->
         cond = [t.c.id == res_id, t.c.estado.in_(list(LISTAS_PARA_CONFIRMAR))]
         if not user.is_admin:
             cond.append(t.c.operator_id == user.operator_id)
+            # E14 (CI v1.7, «lo redistribuido no se queda con el operador que no responde»): una petición que el
+            # operador tenía en vuelo cuando un administrador le redistribuyó el trabajo llegaba DESPUÉS de la
+            # redistribución y confirmaba igualmente; si el portal no respondía (EN_VERIFICACION) el expediente se
+            # quedaba bloqueado con el operador que ya no responde. En la MISMA sentencia que pasa a CONFIRMANDO
+            # se exige que su asignación no le haya sido retirada.
+            from ..models import Assignment
+            cond.append(or_(t.c.assignment_id.is_(None), t.c.assignment_id.not_in(
+                select(Assignment.id).where(Assignment.status.in_(ASIGNACION_RETIRADA)))))
         previo, por_previo = res.estado, res.confirmada_por
         # Se GUARDA que se está confirmando ANTES de hablar con el portal: si el motor se cae a mitad,
         # la recuperación sabe que debe preguntar al portal por esta clave.
@@ -593,6 +602,12 @@ def confirmar(db: Database, res_id: int, user, now: datetime, confirmo: bool) ->
             if res.estado in (CONFIRMANDO, EN_VERIFICACION):
                 raise ErrorReservacion(409, "Esta reservación ya se está confirmando o verificando",
                                        {"estado": res.estado})
+            if not user.is_admin and res.assignment_id is not None:
+                from ..models import Assignment
+                a_ = s.get(Assignment, res.assignment_id)
+                if a_ is not None and a_.status in ASIGNACION_RETIRADA:
+                    raise ErrorReservacion(409, "Este expediente ya no está asignado a usted (se redistribuyó, se "
+                                           "rechazó o expiró): no se confirma.", {"asignacion": a_.status})
             raise ErrorReservacion(409, f"No se puede confirmar: la reservación está {res.estado}",
                                    {"estado": res.estado})
         clave, sesion, aid, modo = res.clave, res.sesion_portal, res.assignment_id, res.modo

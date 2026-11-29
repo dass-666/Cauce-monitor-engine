@@ -467,7 +467,8 @@ def _consume_in_simulator(s: Session, a: Assignment) -> None:
 
 def reject_assignment(db: Database, assignment_id: int, operator_id: int | None, now: datetime, actor: str,
                       params: dict, reason: str = "rechazada por el operador", op: dict | None = None,
-                      only_status: tuple = ("ACTIVA", "EN_PROCESO"), status: str = "RECHAZADA") -> bool:
+                      only_status: tuple = ("ACTIVA", "EN_PROCESO"), status: str = "RECHAZADA",
+                      bloqueo=None) -> bool:
     """`status`: RECHAZADA (el recurso no sirve para esta solicitud: no se vuelve a ofrecer ese
     recurso a esa solicitud) o DECLINADA (v1.6: el problema es del OPERADOR -no disponible,
     conflicto de interés, carga-: la solicitud vuelve a la cola y no se le ofrece a ESE operador)."""
@@ -479,8 +480,13 @@ def reject_assignment(db: Database, assignment_id: int, operator_id: int | None,
             cond.append(Assignment.operator_id == operator_id)
         if s.execute(update(Assignment).where(and_(*cond)).values(status=status)).rowcount != 1:
             return False
-        record_operation(s, op, assignment_id, 200, {"ok": True})
         a = s.get(Assignment, assignment_id)
+        if bloqueo is not None and bloqueo(s, a):
+            # E14: `bloqueo(s, a)` se evalúa DESPUÉS de marcar la asignación y en su misma transacción: una
+            # confirmación que empezó un instante antes se ve aquí y no se libera nada (se deshace).
+            s.rollback()
+            return False
+        record_operation(s, op, assignment_id, 200, {"ok": True})
         _release(s, a, status, now, reason)
         _back_to_queue(s, s.get(Request, a.request_id), params, actor, reason, now)
         return True

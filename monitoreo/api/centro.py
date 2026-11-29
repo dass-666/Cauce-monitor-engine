@@ -400,10 +400,23 @@ def redistribuir(oid: int, body: RedistribuirIn, request: HttpRequest, user: Cur
         if aid in bloqueadas:
             no_liberadas.append({"asignacion": aid, "motivo": bloqueadas[aid]})
             continue
+        motivo_bloqueo: list[str] = []
+
+        def bloqueo(s_, a_):
+            if not cap:
+                return False
+            from ..captura import reservaciones as rs_
+            from ..models import Expediente as Exp_
+            e_ = s_.scalar(select(Exp_).where(Exp_.request_id == a_.request_id))
+            if e_ is not None and rs_.viva_bloquea(s_, e_.id):
+                motivo_bloqueo.append("hay una confirmación en curso o en verificación: la resuelve el motor")
+                return True
+            return False
         ok = asg.reject_assignment(db, aid, oid, now, actor, params, reason=f"redistribución: {body.motivo}",
-                                   only_status=(st,), status="DECLINADA")
+                                   only_status=(st,), status="DECLINADA", bloqueo=bloqueo)
         (liberadas if ok else no_liberadas).append(
-            {"asignacion": aid} if ok else {"asignacion": aid, "motivo": "cambió de estado mientras tanto"})
+            {"asignacion": aid} if ok else {"asignacion": aid,
+                                            "motivo": motivo_bloqueo[0] if motivo_bloqueo else "cambió de estado mientras tanto"})
     if cap:
         # v2.0: la atención presencial NO se redistribuye: la persona está con ese operador. Se informa
         # para que se cierre desde Ventanilla (o la retome otro administrador); su expediente sigue suyo.
