@@ -191,7 +191,8 @@ def conciliar(db, eid: int, user, now: datetime, ip: str = "") -> dict:
         ref, codigo = exp.id_registro_previo, exp.codigo
     if not ref:
         raise Negado("SIN_REFERENCIA", "El expediente no tiene «registro previo»: Forms no puede asociar su envío.")
-    st, d = _pedir("GET", "/api/operaciones")
+    # Forms guarda la referencia como HMAC y solo la devuelve al preguntar por ella: se concilia expediente por expediente
+    st, d = _pedir("GET", "/api/operaciones?referencia=" + quote(ref, safe=""))
     if st != 200 or not isinstance(d, dict):
         raise Negado("FORMS_NO_RESPONDE", f"Forms respondió {st} al pedir sus operaciones.", 503)
     ops = [o for o in d.get("operaciones") or [] if isinstance(o, dict)]

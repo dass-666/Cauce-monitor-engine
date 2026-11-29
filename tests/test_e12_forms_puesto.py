@@ -29,6 +29,8 @@ class FormsFalso:
     def __init__(self):
         self.recibido: list[dict] = []
         self.operaciones: list[dict] = []
+        self.consultas: list = []
+        self.antiguo = False          # Forms anterior a E13: ignora el filtro y no informa referencias
         self.perfiles = {"tramite_lab": dict(PERFIL), "pendiente": dict(PERFIL, archivo="pendiente", estado="pendiente_revision")}
         yo = self
 
@@ -47,8 +49,14 @@ class FormsFalso:
             def do_GET(self):
                 if self.path == "/api/perfiles-formulario":
                     return self._json(200, [{k: p[k] for k in ("archivo", "nombre", "url", "estado")} for p in yo.perfiles.values()])
-                if self.path == "/api/operaciones":
-                    return self._json(200, {"operaciones": yo.operaciones})
+                if self.path.startswith("/api/operaciones"):
+                    from urllib.parse import parse_qs, urlsplit
+                    ref = parse_qs(urlsplit(self.path).query).get("referencia", [None])[0]
+                    yo.consultas.append(ref)
+                    ops = [o for o in yo.operaciones if ref is None or yo.antiguo or o.get("referencia") == ref]
+                    if ref is None:      # como Forms E13: sin filtro no muestra referencias
+                        ops = [{k: v for k, v in o.items() if k != "referencia"} for o in ops]
+                    return self._json(200, {"operaciones": ops})
                 if self.path == "/api/modalidad":
                     return self._json(200, {"modalidad": "supervisada"})
                 if self.path.startswith("/api/perfiles-formulario/"):
@@ -186,6 +194,7 @@ def test_conciliar_registra_el_folio_de_su_expediente_y_no_el_de_otro(lab, forms
     assert r.status_code == 200, r.text
     d = r.json()
     assert d["veredicto"] == "RECIBIDO" and d["folio"] == "LAB-00009-AAAA" and [o["operacion"] for o in d["operaciones"]] == ["op_0002"]
+    assert forms.consultas == [ref]                 # pregunta solo por SU expediente
     with lab.db.session() as s:
         ev = s.scalars(select(ExpedienteEvento).where(ExpedienteEvento.expediente_id == e["id"],
                                                       ExpedienteEvento.tipo == "RESULTADO_FORMULARIO")).all()
@@ -210,6 +219,7 @@ def test_conciliar_no_da_por_recibido_lo_incierto_ni_oculta_duplicados(lab, form
 
 def test_forms_antiguo_sin_referencias_lo_dice_claro(lab, forms):
     e = crear(lab)
+    forms.antiguo = True
     forms.operaciones = [{"id": "op_1", "estado": "confirmada", "folio": "F"}]
     r = _conciliar(lab, e["id"])
     assert r.status_code == 501 and r.json()["detail"]["codigo"] == "FORMS_SIN_REFERENCIAS"
