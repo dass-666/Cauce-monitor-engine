@@ -102,7 +102,9 @@ def puede_lanzar(env: dict | None = None, verificar_ahora=None, ahora: datetime 
     # 3. comprobación activa ahora mismo, como la cuenta
     python = env.get(VARIABLE_PYTHON, "").strip() or sys.executable
     try:
-        (verificar_ahora or al.verificar)(cfg, python, str(cfg.trabajo), al.entorno({}, cfg), env.get(VARIABLE_FORMS) or None)
+        # La sonda es un Python real como la cuenta: sin SYSTEMROOT no arranca en Windows (no respondería nunca).
+        base = {"SYSTEMROOT": env.get("SYSTEMROOT") or os.environ.get("SYSTEMROOT") or r"C:\Windows", "PYTHONIOENCODING": "utf-8"}
+        (verificar_ahora or al.verificar)(cfg, python, str(cfg.trabajo), al.entorno(base, cfg), env.get(VARIABLE_FORMS) or None)
     except al.ErrorAislamiento as e:
         fall = ",".join(((getattr(e, "informe", None) or {}).get("fallos") or [])[:6])
         return False, f"BLOQUEADO: la comprobación activa falló ({e.codigo}{': ' + fall if fall else ''})"

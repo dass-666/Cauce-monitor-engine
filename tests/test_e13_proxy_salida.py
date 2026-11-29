@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from monitoreo.conector.proxy_salida import ProxySalida, direccion_publica
+from monitoreo.proxy_salida import ProxySalida, direccion_publica
 
 
 class Eco(socketserver.BaseRequestHandler):

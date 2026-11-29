@@ -133,3 +133,13 @@ def test_api_local_protegida_si_exige_sesion_o_es_inalcanzable(api, control, pro
               "trabajo": "PERMITIDO", "red": [{"ref": "r1", "resultado": "BLOQUEADO"}], "api": api}
     inf = al.evaluar_sonda(salida, cfg, [{"ref": "base"}], [{"ref": "r1", "control": "CONECTADO"}], control)
     assert (not any(f.startswith("api_local") for f in inf["fallos"])) is protegida
+
+
+def test_la_sonda_recibe_systemroot_y_ningun_dato_del_perfil(entorno):
+    """Hallado en la MSI: con un entorno vacío el Python de la sonda no arranca en Windows (SONDA_SIN_RESPUESTA)."""
+    env, _ = entorno
+    llamadas = []
+    ai.puede_lanzar(dict(env, SYSTEMROOT=r"C:\Windows"), verificar_ahora=lambda *a: llamadas.append(a) or {})
+    env_sonda = llamadas[0][3]
+    assert env_sonda["SYSTEMROOT"] == r"C:\Windows" and env_sonda["PYTHONIOENCODING"] == "utf-8"
+    assert env_sonda["USERPROFILE"] == env_sonda["HOME"]  # el perfil apunta a la carpeta de trabajo, no al de Monitor
