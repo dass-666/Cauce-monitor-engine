@@ -185,7 +185,8 @@ def validar_url(url, autorizacion, hoy: date | None = None, produccion: bool | N
     if u.scheme != "https":
         raise FuenteInvalida("url", "un sitio que no es local debe usar https")
     if host not in _hosts_permitidos(env):
-        raise FuenteInvalida("url", f"el dominio {host} no está autorizado: incorpórelo en «Estado de Cauce → Dominios autorizados» con su autorización escrita")
+        raise FuenteInvalida("url", f"el dominio {host} no está autorizado: incorpórelo en «Estado de Cauce → Dominios autorizados» "
+                                   f"con su autorización escrita (o en {VARIABLE_HOSTS}, al instalar)")
     a = autorizacion
     if not isinstance(a, dict):
         from ..autorrelleno import puesto_seguro as ps      # E15: la autorización registrada con el dominio

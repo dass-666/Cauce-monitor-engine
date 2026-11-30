@@ -333,8 +333,8 @@ async function start() {
   $("user-label").textContent = `${S.user.username} · ${S.user.role}` + (S.info.entorno === "desarrollo" ? "" : ` · ${S.info.entorno.toUpperCase()}`);
   $("login-view").classList.add("hidden"); $("app").classList.remove("hidden");
   // RC1: el administrador del laboratorio empieza en la mesa de control
-  // E15: en el laboratorio la pantalla principal es «Jornada»
-  go(location.hash.slice(1) || (labOn() && VIEWS.jornada && vistaVisible(VIEWS.jornada) ? "jornada" : isAdmin() && flujoOn() ? "panel" : "inicio"));
+  // E15: Cauce E14 se abre en «#jornada» (su acceso directo); sin dirección, la pantalla de siempre
+  go(location.hash.slice(1) || (isAdmin() && flujoOn() ? "panel" : "inicio"));
   revisarRecuperacion();
   clearInterval(S.timer);
   let ticks = 0;
