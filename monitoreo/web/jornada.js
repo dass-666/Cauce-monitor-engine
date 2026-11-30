@@ -104,7 +104,11 @@ async function viewJornada() {
   const pendientes = activos.filter((x) => (por[x.id] || {}).preparable && ["PENDIENTE", "NO_RECIBIDO"].includes(situ(x)));
   const preparados = activos.filter((x) => situ(x) === "PREPARADO");
   const revisar = activos.filter((x) => ["POR_REVISAR", "DUPLICADO", "SIN_REFERENCIA", "DIFERENCIAS"].includes(situ(x)) || x.estado === "REVISION");
-  const recibidos = activos.filter((x) => situ(x) === "RECIBIDO");
+  // E15: una CITA verificada (consulta de solo lectura del sistema de citas) no es lo mismo que un formulario recibido
+  const verif = st.disponible ? await api("/api/forms-puesto/citas-verificadas").catch(() => null) : null;
+  const citasVerif = (verif && verif.citas) || [];
+  const expDe = Object.fromEntries(activos.filter((x) => (por[x.id] || {}).operacion_verificada).map((x) => [por[x.id].operacion_verificada, x]));
+  const recibidos = activos.filter((x) => situ(x) === "RECIBIDO" && !(por[x.id] || {}).operacion_verificada);
   const plan = j.plan || {}, pe = plan.por_estado || {};
   const corre = j.estado === "EN_CURSO" || j.estado === "SIN_INICIAR";
   const atencion = (d.atencion || []).filter((a) => a.nivel !== "info");
@@ -123,7 +127,8 @@ async function viewJornada() {
       kpi("Pendientes de preparar", h("span", { id: "jornada-pendientes" }, num(pendientes.length)), `${activos.length} expediente(s) activos` + (plan.id ? ` · ${num(plan.vivos)} en el plan de hoy` : "")),
       kpi("Preparados", h("span", { id: "jornada-preparados" }, num(preparados.length)), "verificados: falta confirmar en la Cola"),
       kpi("Requieren intervención", h("span", { id: "jornada-intervencion" }, num(revisar.length + atencion.length)), `${revisar.length} expediente(s) · ${atencion.length} aviso(s)`),
-      kpi("Formularios recibidos", h("span", { id: "jornada-folios" }, num(recibidos.length)), "folio de RECEPCIÓN del formulario"),
+      kpi("Formularios recibidos", h("span", { id: "jornada-folios" }, num(recibidos.length)), "folio de RECEPCIÓN, sin cita verificada"),
+      kpi("Citas verificadas (consulta)", h("span", { id: "jornada-citas-verificadas" }, verif ? num(citasVerif.length) : "—"), "comprobadas en el sistema de citas"),
       kpi("Citas confirmadas", h("span", { id: "jornada-citas-confirmadas" }, num((((citas || {}).plan || {}).por_estado || {}).CONFIRMADO || 0)), "folio de CITA comprobado en el portal")),
     h("div", { class: "section" }, card("Requieren intervención",
       cauceAtencion(atencion),
@@ -152,6 +157,15 @@ async function viewJornada() {
         { t: "Lugares", num: true, f: (r) => r.unidades === null || r.unidades === undefined ? "—" : num(r.unidades) }, { t: "Uso", f: (r) => r.consumo.replace(/_/g, " ").toLowerCase() },
         { t: "Detectado", f: (r) => fmtTime(r.detectado_en) }], j.disponibilidad.recientes) : null)),
     h("div", { class: "section" }, card("Conexiones físicas", cauceConexiones(redDet))),
+    h("div", { class: "section", id: "jornada-verificadas" }, card("Citas verificadas por Forms en el sistema de citas de laboratorio",
+      h("p", { class: "muted" }, "Confirmadas con una consulta de solo lectura al sistema de destino (correo y, cuando hay dato, identidad, servicio, fecha y hora). No son un simple acuse de formulario."),
+      !verif ? h("p", { class: "muted" }, "Forms no disponible: no se pueden listar.") : !citasVerif.length ? h("p", { class: "muted", id: "jornada-sin-verificadas" }, "Todavía no hay citas verificadas.")
+        : table([{ t: "Expediente", f: (c2) => expDe[c2.operacion] ? enlace(expDe[c2.operacion]) : h("span", { class: "muted" }, "sin expediente activo en Monitor") },
+          { t: "Estado", f: () => h("span", { class: "badge b-ok" }, "Cita verificada") },
+          { t: "Folio de cita", f: (c2) => h("b", { "data-verificada": c2.operacion }, c2.folio || "—") },
+          { t: "Fecha y hora", f: (c2) => c2.cita.fecha ? `${c2.cita.fecha} ${c2.cita.hora || ""}${c2.cita.zona ? " (" + c2.cita.zona + ")" : ""}` : "sin dato de lo pedido" },
+          { t: "Comprobado", f: (c2) => ["correo", ...(c2.comprobado || [])].join(", ") },
+          { t: "Verificada", f: (c2) => fmtTime(c2.verificada) }], citasVerif.slice(0, JORNADA_FOLIOS)))),
     h("div", { class: "section" }, card("Formularios recibidos y citas",
       recibidos.length ? table([{ t: "Expediente", f: enlace }, { t: "Formulario", f: () => h("span", { class: "badge b-ok" }, "Recibido por el portal") },
         { t: "Folio de recepción", f: (x) => h("b", { "data-folio": x.id }, (por[x.id] || {}).folio || "—") },

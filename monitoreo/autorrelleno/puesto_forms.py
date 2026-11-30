@@ -315,7 +315,8 @@ def _resultado(ref: str, codigo: str) -> dict:
     resumen = [{"operacion": o.get("id"), "estado": o.get("estado") if o.get("estado") in ESTADOS_FORMS else "otro",
                 "folio": o.get("folio"), "verificable": bool(o.get("verificable")),
                 "por_revisar": o.get("situacion") not in (None, "cerrada") or o.get("estado") in ("incierta", "revisada"),
-                "creada": o.get("creada")} for o in mias]
+                "creada": o.get("creada"),
+                "cita_verificada": o.get("motivo") == "verificado_por_consulta_lectura"} for o in mias]
     confirmadas = [r for r in resumen if r["estado"] == "confirmada" and r["folio"]]
     if len(confirmadas) > 1:
         veredicto = "DUPLICADO"           # dos recepciones del mismo expediente: lo revisa una persona
@@ -327,8 +328,34 @@ def _resultado(ref: str, codigo: str) -> dict:
         veredicto = "NO_RECIBIDO"
     else:
         veredicto = "SIN_ENVIO"
+    verificada = confirmadas[0]["operacion"] if len(confirmadas) == 1 and confirmadas[0]["cita_verificada"] else None
     return {"expediente": codigo, "veredicto": veredicto, "folio": confirmadas[0]["folio"] if len(confirmadas) == 1 else None,
-            "operaciones": resumen}
+            "operacion_verificada": verificada, "operaciones": resumen}
+
+
+# ------------------------------------------------------------------------------------------- E15: citas verificadas
+_LOCALES = ("http://127.0.0.1", "http://localhost")
+
+
+def citas_verificadas() -> dict:
+    """Citas que Forms confirmó con una CONSULTA DE SOLO LECTURA del sistema de citas de laboratorio (origen local).
+    Distintas de un formulario «recibido» (acuse del envío). Solo folio, servicio, fecha, hora, zona y qué se comprobó."""
+    if not entorno.lab_enabled():
+        raise Negado("SOLO_LABORATORIO", "Las citas verificadas de Forms solo existen en el laboratorio.", 403)
+    st, d = _pedir("GET", "/api/operaciones?verificadas=1")
+    if st != 200 or not isinstance(d, dict):
+        raise Negado("FORMS_NO_RESPONDE", f"Forms respondió {st} al pedir las citas verificadas.", 503)
+    out = []
+    for o in d.get("operaciones") or []:
+        if not (isinstance(o, dict) and o.get("estado") == "confirmada" and o.get("motivo") == "verificado_por_consulta_lectura"
+                and str(o.get("origen") or "").startswith(_LOCALES)):
+            continue          # un Forms anterior ignora el filtro y devuelve otras: aquí se vuelve a comprobar
+        cita, conc = o.get("cita") or {}, o.get("conciliacion") or {}
+        out.append({"operacion": o.get("id"), "folio": o.get("folio"), "perfil": o.get("perfil"),
+                    "verificada": o.get("actualizada"),
+                    "cita": {k: str(cita[k])[:60] for k in ("servicio", "fecha", "hora", "zona") if cita.get(k)},
+                    "comprobado": [str(x)[:20] for x in conc.get("comprobado") or []][:8]})
+    return {"citas": sorted(out, key=lambda c: str(c["verificada"]), reverse=True)}
 
 
 # ------------------------------------------------------------------------------------------- E15: cola de expedientes
@@ -357,7 +384,7 @@ def cola(db, user, ids: list[int]) -> dict:
         else:
             try:
                 v = _resultado(ref, codigo)
-                r.update(veredicto=v["veredicto"], folio=v["folio"])
+                r.update(veredicto=v["veredicto"], folio=v["folio"], operacion_verificada=v.get("operacion_verificada"))
             except Negado as e:
                 return {"disponible": False, "motivo": e.mensaje, "expedientes": []}
             r["preparable"] = v["veredicto"] in ("SIN_ENVIO", "NO_RECIBIDO") and estado in ex.ACTIVOS

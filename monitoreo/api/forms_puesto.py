@@ -117,6 +117,14 @@ def cola(ids: str = "", user: CurrentUser = Depends(current_user), db: Database 
         raise HTTPException(e.status, {"codigo": e.codigo, "mensaje": e.mensaje}) from e
 
 
+@router.get("/forms-puesto/citas-verificadas")
+def citas_verificadas(user: CurrentUser = Depends(current_user)):
+    try:
+        return pf.citas_verificadas()
+    except pf.Negado as e:
+        raise HTTPException(e.status, {"codigo": e.codigo, "mensaje": e.mensaje}) from e
+
+
 @router.post("/expedientes/{eid}/forms-puesto/conciliar")
 def conciliar(eid: int, request: Request, user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
     try:
