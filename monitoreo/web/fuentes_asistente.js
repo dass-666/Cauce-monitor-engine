@@ -161,9 +161,9 @@ function fwAsistente() {
     const editar = h("button", { type: "button", class: "btn ghost small", id: "fwa-avanzado", onclick: () => {
       S.fuentes.borrador = fwaCuerpo(form, cand); refresh(true, true); toast("Copiado al editor avanzado (abajo)", 3000); } }, "Abrir en el editor avanzado");
     form.append(h("div", { class: "actions" }, previa, guardar, editar));
-    if (r) form.append(fwResultado(r),
+    if (r) form.append(...[fwResultado(r),     // append() pintaría «null»: se filtra
       !r.ok && r.vista && r.vista.estado === "ACTIVA" ? h("p", { class: "warn-text", id: "fwa-no-listo" },
-        (r.dias || []).length ? "Hay textos sin interpretar: clasifíquelos arriba (o asigne la sucursal) y repita la vista previa." : "No se reconoció ningún día: revise las asignaciones.") : null);
+        (r.dias || []).length ? "Hay textos sin interpretar: clasifíquelos arriba (o asigne la sucursal) y repita la vista previa." : "No se reconoció ningún día: revise las asignaciones.") : null].filter(Boolean));
   }
   return card("Asistente: nueva página observada", h("p", { class: "muted" },
     "Analiza la página en solo lectura y propone dónde están fechas, disponibilidad y sucursales. Usted solo elige de listas. ",
