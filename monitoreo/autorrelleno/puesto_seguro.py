@@ -101,8 +101,10 @@ _limpiar = al.limpiar_huerfanos
 
 
 def _proxy_nuevo(dominios, puerto, registro):
+    from ..planificador.fuentes_web import comprobar_lectura_publica
     from ..proxy_salida import ProxySalida
-    return ProxySalida(dominios, puerto=puerto, registro=registro)
+    # E15: Forms analiza una página pública no registrada con la MISMA regla que Monitor (robots.txt), pidiéndola aquí
+    return ProxySalida(dominios, puerto=puerto, registro=registro, comprobar_lectura=comprobar_lectura_publica)
 
 
 # ------------------------------------------------------------------------------------------- configuración

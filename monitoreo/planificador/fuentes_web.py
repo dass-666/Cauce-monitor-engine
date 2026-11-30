@@ -193,6 +193,21 @@ def _robots_permite(url: str, timeout_s: float = 10.0) -> bool:
 AGENTE = "CauceObservador"
 
 
+def comprobar_lectura_publica(url: str) -> tuple[bool, str]:
+    """E15 · Regla ÚNICA de «página pública» para Monitor y Forms (Forms la pide a través del proxy del puesto):
+    https, dominio (no IP) y robots.txt que admita la lectura automática de ESA dirección. Si no se puede saber, no."""
+    u = urlsplit(url or "")
+    host = (u.hostname or "").lower()
+    if u.scheme != "https" or not host or u.username or u.password or host in LOCALES:
+        return False, "un sitio externo debe ser https://dominio/…, sin usuario ni contraseña"
+    try:
+        ok = _robots_permite(url)
+    except FuenteInvalida as e:
+        return False, e.mensaje
+    return (True, "robots.txt admite la lectura automática") if ok else \
+        (False, f"{host} no admite lectura automática de esa dirección (robots.txt)")
+
+
 def validar_url(url, autorizacion=None, hoy: date | None = None, produccion: bool | None = None, env=None,
                 solo_lectura: bool = False) -> dict | None:
     """Reglas de acceso de una página. Local (127.0.0.1): solo laboratorio. Externa: https, y
