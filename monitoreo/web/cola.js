@@ -52,7 +52,9 @@ async function viewCola() {
   sel.addEventListener("change", () => { localStorage.setItem("cauce.forms.perfil", sel.value); etapas.checked = localStorage.getItem("cauce.forms.etapas." + sel.value) === "1"; });
   etapas.addEventListener("change", () => localStorage.setItem("cauce.forms.etapas." + sel.value, etapas.checked ? "1" : "0"));
   const preparables = activos.filter((e) => (por[e.id] || {}).preparable);
-  const siguiente = preparables.find((e) => c.sel.has(e.id));
+  // preparado en esta sesión y aún sin resultado en Forms: falta que la persona confirme ENVIAR; no se ofrece otra vez
+  const esperando = (e) => c.preparados.has(e.id) && ["SIN_ENVIO", "NO_RECIBIDO"].includes((por[e.id] || {}).veredicto);
+  const siguiente = preparables.find((e) => c.sel.has(e.id) && !esperando(e));
   const marcados = activos.filter((e) => c.sel.has(e.id));
   const hechos = marcados.filter((e) => ["RECIBIDO"].includes((por[e.id] || {}).veredicto)).length;
   const btn = h("button", { class: "btn primary", id: "cola-siguiente", disabled: !siguiente || c.ocupado || !aprobados.length ? true : null },
@@ -84,7 +86,7 @@ async function viewCola() {
         { t: "Expediente", f: (e) => h("a", { href: "#", onclick: (ev) => { ev.preventDefault(); showExpediente(e.id); } }, h("b", {}, e.codigo)) },
         { t: "Trámite", f: (e) => e.tipo_tramite || "—" },
         { t: "Estado", f: (e) => e.estado.replace(/_/g, " ") },
-        { t: "En Forms", f: (e) => { const x = por[e.id] || {}; const v = COLA_V[x.veredicto] || ["", x.veredicto || "—"];
+        { t: "En Forms", f: (e) => { const x = por[e.id] || {}; const v = esperando(e) ? ["b-info", "Preparado: falta ENVIAR en Forms"] : (COLA_V[x.veredicto] || ["", x.veredicto || "—"]);
           return h("span", { class: "badge " + v[0], "data-cola-veredicto": x.veredicto || "" }, v[1] + (x.folio ? " · " + x.folio : "")); } },
         { t: "", f: (e) => { const x = por[e.id] || {};
           const b = h("button", { class: "btn small", disabled: !x.preparable || c.ocupado || !aprobados.length ? true : null }, "Preparar");
