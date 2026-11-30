@@ -180,6 +180,8 @@ function historialTexto(tipo, d) {
   const campos = (l) => (l || []).map((k) => HIST_CAMPO[k] || String(k).replace(/_/g, " ")).join(", ");
   switch (tipo) {
     case "FORMULARIO_PREPARADO":
+      if (d.solo_verificacion) return `Forms comprobó los datos con el formulario del portal («${d.perfil || "—"}»), sin enviar: ` +
+        (d.verificado ? "todos los campos encajan." : "hay campos que no encajan.");
       return `Perfil «${d.perfil || "—"}»: ` + (d.verificado && d.envio_permitido ? "rellenado y verificado, listo para confirmar."
         : d.ok === false ? `Forms no lo preparó${d.forms_status ? ` (respuesta ${d.forms_status})` : ""}.`
           : "quedó con diferencias; Forms no lo envía.") + (d.faltan && d.faltan.length ? ` Faltan: ${campos(d.faltan)}.` : "") +
@@ -480,8 +482,47 @@ function mostrarRevision(box, e, r) {
       h("p", { class: "muted" }, "El motor no escribe ni guarda estos datos: se envían al portal solo en este paso."),
       manuales.map((m) => m.nodo)) : null,
     sucSel ? field("Sucursal del calendario", sucSel) : null,
+    labOn() ? formsVerificar(e, () => { chk.checked = true; enviar.disabled = !rev.listo; }) : null,
     h("label", { class: "check-line" }, chk, "He revisado los campos y son correctos"),
     h("div", { class: "actions" }, enviar), errs));
+}
+
+// E15 · Ventanilla + Forms: Forms abre la página del portal de citas con el perfil aprobado, rellena con los datos del
+// expediente (los que ya tiene Monitor) y verifica campo a campo, SIN enviar nada (no deja aprobación de envío). Si todo
+// cuadra, marca la revisión: el operador solo teclea lo manual, elige el día y confirma, como siempre.
+function formsVerificar(e, alVerificar) {
+  const box = h("div", { class: "section forms-verificar", id: "forms-verificar" });
+  (async () => {
+    let st;
+    try { st = await api("/api/forms-puesto"); } catch (_) { box.remove(); return; }
+    if (!st.disponible) { box.replaceChildren(h("p", { class: "muted" }, "Forms no está disponible: revise los campos a mano. ", st.motivo || "")); return; }
+    const aprobados = (st.perfiles || []).filter((p) => p.estado === "aprobado");
+    const citas = aprobados.filter((p) => /\/cita(\b|$)/.test(p.url || ""));
+    if (!citas.length) { box.replaceChildren(h("p", { class: "muted" }, "No hay un perfil de Forms aprobado para el portal de citas: revise los campos a mano.")); return; }
+    const sel = h("select", { id: "forms-verificar-perfil", "aria-label": "Perfil del portal de citas" }, citas.map((p) => h("option", { value: p.archivo }, p.nombre || p.archivo)));
+    const out = h("div", { id: "forms-verificar-resultado", "aria-live": "polite" });
+    const btn = h("button", { class: "btn", id: "btn-forms-verificar" }, "Comprobar con Forms");
+    btn.addEventListener("click", async () => {
+      btn.disabled = true; out.replaceChildren(h("p", { class: "muted" }, "Forms está abriendo el formulario del portal y comprobando cada campo (no envía nada)…"));
+      try {
+        const r = await api(`/api/expedientes/${e.id}/forms-puesto/preparar`, { method: "POST", body: { perfil: sel.value, solo_verificar: true } });
+        const ok = r.verificado_sin_diferencias;
+        out.replaceChildren(h("p", { id: "forms-verificar-veredicto", "data-ok": ok ? "si" : "no" },
+          h("span", { class: "badge " + (ok ? "b-ok" : "b-bad") }, ok ? "Datos del expediente verificados en el formulario del portal" : "Hay campos que no encajan"),
+          ok ? " Revisión marcada: falta solo lo manual." : ""),
+          r.campos && r.campos.length ? h("ul", { class: "cola-campos" }, r.campos.map((c) => h("li", {},
+            h("span", { class: "badge " + (ESTADO_CAMPO[c.estado] || "") }, ["ok", "ok_normalizado"].includes(c.estado) ? "verificado" : c.estado === "omitido" ? "manual" : c.estado),
+            " ", String(c.campo || "").replace(/^[^:]*::/, "")))) : "",
+          r.faltan && r.faltan.length ? h("p", { class: "error" }, "Faltan en el expediente: " + r.faltan.join(", ")) : "");
+        if (ok) alVerificar();
+      } catch (err) { out.replaceChildren(h("p", { class: "error", id: "forms-verificar-veredicto" }, "⚠ " + err.message)); }
+      finally { btn.disabled = false; }
+    });
+    box.replaceChildren(h("h3", {}, "Comprobar con Forms"),
+      h("p", { class: "muted" }, "Forms rellena el formulario del portal con los datos que ya tiene el expediente y verifica cada campo. No envía nada ni cuenta como formulario recibido: la cita se pide y se confirma aquí, como siempre."),
+      h("div", { class: "actions" }, sel, btn), out);
+  })();
+  return box;
 }
 
 // ---- POR DÍA: calendario mensual del portal (lo que muestra el portal en esta sesión)

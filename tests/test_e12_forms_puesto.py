@@ -352,3 +352,17 @@ def test_e15_cola_confirma_solo_el_preparado_y_no_vuelve_a_preparar_lo_recibido(
     with lab.db.session() as s:
         tipos = [e.tipo for e in s.scalars(select(ExpedienteEvento).where(ExpedienteEvento.expediente_id == a["id"]))]
     assert "ENVIO_CONFIRMADO" in tipos and "RESULTADO_FORMULARIO" in tipos
+
+
+def test_e15_ventanilla_solo_verificar_viaja_a_forms_y_no_permite_enviar(lab, forms):
+    """Ventanilla: Forms comprueba los datos del expediente con la página del portal de citas sin dejar envío."""
+    e = crear(lab)
+    r = lab.c.post(f"/api/expedientes/{e['id']}/forms-puesto/preparar", headers=lab.h, json={"perfil": "tramite_lab", "solo_verificar": True})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert forms.recibido[-1].get("solo_verificar") is True
+    assert d["solo_verificacion"] and d["verificado_sin_diferencias"]
+    with lab.db.session() as s:
+        ev = s.scalars(select(ExpedienteEvento).where(ExpedienteEvento.expediente_id == e["id"],
+                                                     ExpedienteEvento.tipo == "FORMULARIO_PREPARADO")).all()
+    assert ev and ev[-1].detalle.get("solo_verificacion") is True

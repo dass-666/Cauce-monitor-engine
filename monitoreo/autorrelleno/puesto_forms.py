@@ -197,7 +197,8 @@ def _veredicto(r) -> dict | None:
             "etapas": len(e.get("ruta") or e.get("etapas") or []), "lista_para_envio": bool(e.get("lista_para_envio"))}
 
 
-def preparar(db, eid: int, perfil: str, user, now: datetime, ip: str = "", por_etapas: bool = False) -> dict:
+def preparar(db, eid: int, perfil: str, user, now: datetime, ip: str = "", por_etapas: bool = False,
+             solo_verificar: bool = False) -> dict:
     if not entorno.lab_enabled():
         raise Negado("SOLO_LABORATORIO", "Preparar en Forms desde Monitor solo existe en el laboratorio.", 403)
     if url_puesto() is None:
@@ -232,6 +233,8 @@ def preparar(db, eid: int, perfil: str, user, now: datetime, ip: str = "", por_e
         if v == "POR_REVISAR":
             raise Negado("POR_REVISAR", "Hay un envío de este expediente con resultado incierto: revíselo en Forms antes.")
     cuerpo = {"perfil": perfil, "expediente": datos}
+    if solo_verificar:
+        cuerpo["solo_verificar"] = True      # E15 · Ventanilla: Forms comprueba con la página real y no deja nada para enviar
     if por_etapas:
         cuerpo["por_etapas"] = True          # Forms avanza con «Siguiente» y se detiene si necesita a una persona
     st, r = _pedir("POST", "/api/expediente/preparar", cuerpo, tiempo=TIEMPO_S)
@@ -249,11 +252,13 @@ def preparar(db, eid: int, perfil: str, user, now: datetime, ip: str = "", por_e
                  "estructura_coincide": (r.get("estructura") or {}).get("coincide") if ok else None,
                  "campos": campos, "enviados": sorted(datos), "forms_url": url_puesto() + "/",
                  "motivo": None if ok else _detalle_forms(r),
-                 "por_etapas": bool(por_etapas), "veredicto": _veredicto(r) if ok else None}
+                 "por_etapas": bool(por_etapas), "veredicto": _veredicto(r) if ok else None,
+                 "solo_verificacion": bool(solo_verificar),
+                 "verificado_sin_diferencias": bool(ok and (r.get("report") or {}).get("ok") and not faltan)}
     with db.session() as s:
         v = resultado["veredicto"] or {}
         ex.evento(s, eid, "FORMULARIO_PREPARADO", user.username, now, via="forms_puesto", perfil=perfil, ok=ok,
-                  por_etapas=bool(por_etapas), veredicto=v.get("veredicto"), motivo_veredicto=v.get("motivo"),
+                  por_etapas=bool(por_etapas), solo_verificacion=bool(solo_verificar), veredicto=v.get("veredicto"), motivo_veredicto=v.get("motivo"),
                   verificado=resultado["verificado"], envio_permitido=resultado["envio_permitido"], faltan=faltan,
                   datos=sorted(datos), forms_status=st)
         security.audit(s, user.username, "forms_puesto_preparar", codigo,

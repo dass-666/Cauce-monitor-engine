@@ -15,6 +15,7 @@ class PrepararIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     perfil: str = Field(min_length=1, max_length=40)
     por_etapas: bool = False          # E14: formulario de varias etapas
+    solo_verificar: bool = False      # E15: Ventanilla, comprobar los datos con la página del portal sin dejar envío
 
 
 @router.get("/forms-puesto")
@@ -32,7 +33,7 @@ def preparar(eid: int, body: PrepararIn, request: Request, user: CurrentUser = D
         raise HTTPException(e.http, {"codigo": "JORNADA_DETENIDA", "mensaje": e.mensaje}) from e
     try:
         return pf.preparar(db, eid, body.perfil, user, utcnow(), ip=request.client.host if request.client else "",
-                           por_etapas=body.por_etapas)
+                           por_etapas=body.por_etapas, solo_verificar=body.solo_verificar)
     except pf.Negado as e:
         raise HTTPException(e.status, {"codigo": e.codigo, "mensaje": e.mensaje}) from e
 
