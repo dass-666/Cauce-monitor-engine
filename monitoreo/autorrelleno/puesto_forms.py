@@ -223,7 +223,14 @@ def preparar(db, eid: int, perfil: str, user, now: datetime, ip: str = "", por_e
         if cs.vigente(s, exp, now) is None:
             m = cs.motivo_bloqueo(s, exp, now)
             raise Negado(m["codigo"], m["mensaje"])
-        datos, codigo = _plano(exp, rutas), exp.codigo
+        datos, codigo, ref = _plano(exp, rutas), exp.codigo, exp.id_registro_previo
+    if ref:
+        # E15: lo que Forms ya recibió (o tiene por revisar) no se vuelve a preparar, se pida desde donde se pida
+        v = _resultado(ref, codigo)["veredicto"]
+        if v in ("RECIBIDO", "DUPLICADO"):
+            raise Negado("YA_RECIBIDO", "El portal ya recibió el formulario de este expediente: no se prepara otra vez.")
+        if v == "POR_REVISAR":
+            raise Negado("POR_REVISAR", "Hay un envío de este expediente con resultado incierto: revíselo en Forms antes.")
     cuerpo = {"perfil": perfil, "expediente": datos}
     if por_etapas:
         cuerpo["por_etapas"] = True          # Forms avanza con «Siguiente» y se detiene si necesita a una persona
@@ -330,6 +337,7 @@ def cola(db, user, ids: list[int]) -> dict:
             if exp is None or not ex.puede_ver(user, exp) or exp.anonimizado_en is not None:
                 continue
             filas.append((exp.id, exp.codigo, exp.id_registro_previo, exp.estado))
+    trab = _trabajo()
     out = []
     for eid, codigo, ref, estado in filas:
         r = {"id": eid, "codigo": codigo, "estado": estado}
@@ -342,5 +350,67 @@ def cola(db, user, ids: list[int]) -> dict:
             except Negado as e:
                 return {"disponible": False, "motivo": e.mensaje, "expedientes": []}
             r["preparable"] = v["veredicto"] in ("SIN_ENVIO", "NO_RECIBIDO") and estado in ex.ACTIVOS
+            if v["veredicto"] in ("SIN_ENVIO", "NO_RECIBIDO"):
+                r.update(_en_forms(trab, ref))
         out.append(r)
     return {"disponible": True, "expedientes": out}
+
+
+# ------------------------------------------------------------------------------------------- E15: confirmar desde la Cola
+def _trabajo() -> dict:
+    """Lo que Forms tiene preparado ahora (perfil, referencia, último relleno; sin valores). {} si no responde."""
+    try:
+        st, d = _pedir("GET", "/api/trabajo")
+    except Negado:
+        return {}
+    return d if st == 200 and isinstance(d, dict) else {}
+
+
+def _en_forms(trab: dict, ref: str) -> dict:
+    """Si ESTE expediente es el que Forms tiene rellenado: PREPARADO (verificado, falta ENVIAR) o CON_DIFERENCIAS
+    (Forms no lo enviará), con los campos que no cuadran. Se comprueba contra Forms en cada consulta: sobrevive a recargar
+    la página de Monitor y nunca muestra «preparado» algo que Forms ya no tiene."""
+    prep = trab.get("expediente_preparado") or {}
+    if not ref or prep.get("referencia") != ref or not trab.get("en_curso"):
+        return {}
+    rel = trab.get("ultimo_relleno") or {}
+    ok = bool(rel.get("ok")) and not prep.get("faltan") and not rel.get("bloqueado")
+    return {"en_forms": "PREPARADO" if ok else "CON_DIFERENCIAS", "perfil": prep.get("perfil"),
+            "diferencias": [str(x)[:60] for x in (rel.get("campos_con_diferencias") or [])][:10],
+            "faltan": [str(x)[:40] for x in (prep.get("faltan") or [])][:10]}
+
+
+def enviar(db, eid: int, frase: str, user, now: datetime, ip: str = "") -> dict:
+    """Confirmación supervisada desde la Cola: la persona escribe ENVIAR en Monitor y Forms pulsa el botón de envío de
+    ESE expediente (solo si es el que tiene preparado y verificado). Una confirmación por expediente. Después se trae el
+    resultado de Forms y queda en el historial. Un resultado incierto no se repite."""
+    if not entorno.lab_enabled():
+        raise Negado("SOLO_LABORATORIO", "Confirmar envíos desde Monitor solo existe en el laboratorio.", 403)
+    if frase != "ENVIAR":
+        raise Negado("FRASE", "Para enviar, escriba exactamente ENVIAR.", 422)
+    _exigir_puesto_aislado()
+    with db.session() as s:
+        exp = s.get(Expediente, eid)
+        if exp is None or not ex.puede_ver(user, exp):
+            raise Negado("EXPEDIENTE_NO_ENCONTRADO", "Expediente no encontrado.", 404)
+        if exp.estado not in ex.ACTIVOS:
+            raise Negado("ESTADO_NO_PERMITIDO", f"El expediente está {exp.estado}: no se envía.")
+        ref, codigo = exp.id_registro_previo, exp.codigo
+    if not ref:
+        raise Negado("SIN_REFERENCIA", "El expediente no tiene «registro previo»: Forms no puede asociar su envío.")
+    if _resultado(ref, codigo)["veredicto"] not in ("SIN_ENVIO", "NO_RECIBIDO"):
+        raise Negado("YA_ENVIADO", "Este expediente ya tiene un envío recibido o por revisar: no se envía otra vez.")
+    sit = _en_forms(_trabajo(), ref)
+    if sit.get("en_forms") != "PREPARADO":
+        raise Negado("NO_PREPARADO", "Forms no tiene este expediente preparado y verificado: prepárelo de nuevo." if not sit
+                     else "El formulario quedó con diferencias: Forms no lo envía. Corrija los datos y prepárelo otra vez.")
+    st, r = _pedir("POST", "/api/expediente/enviar", {"referencia": ref, "frase": "ENVIAR"}, tiempo=TIEMPO_S)
+    with db.session() as s:
+        ex.evento(s, eid, "ENVIO_CONFIRMADO", user.username, now, via="forms_puesto", forms_status=st,
+                  estado=((r or {}).get("operacion") or {}).get("estado") if isinstance(r, dict) else None)
+        security.audit(s, user.username, "forms_puesto_enviar", codigo, {"forms_status": st}, ip=ip)
+    if st != 200 or not isinstance(r, dict):
+        raise Negado("FORMS_NO_ENVIO", _detalle_forms(r) or f"Forms respondió {st}.", 409 if st in (403, 404, 409) else 503)
+    resultado = conciliar(db, eid, user, now, ip=ip)
+    return {"expediente": codigo, "nota": r.get("nota"), "confirmado_recepcion": bool(r.get("confirmado_recepcion")),
+            "veredicto": resultado["veredicto"], "folio": resultado["folio"]}

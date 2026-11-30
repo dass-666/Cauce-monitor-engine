@@ -329,7 +329,7 @@ async function viewExpedientesAdmin() {
       h("td", {}, e.lote || h("span", { class: "muted" }, "a mano")),
       h("td", {}, h("div", { class: "actions" },
         e.consentimiento === "FALTA" && !["CERRADO", "REVOCADO", "CONFIRMADA"].includes(e.situacion) ? h("button", { class: "btn small", "data-consentir": e.codigo, onclick: () => formConsentimientoAdmin(e) }, "Registrar consentimiento") : null,
-        ["INCOMPLETO", "SIN_CONSENTIMIENTO", "LISTO", "REVISION"].includes(e.situacion) ? h("button", { class: "btn ghost small", "data-fechas": e.codigo, onclick: () => formFechas(e) }, "Fechas") : null,
+        ["INCOMPLETO", "SIN_CONSENTIMIENTO", "LISTO", "REVISION"].includes(e.situacion) ? h("button", { class: "btn ghost small", "data-fechas": e.codigo, onclick: () => formFechas(e) }, "Sucursal y fechas") : null,
         ["INCOMPLETO", "SIN_CONSENTIMIENTO", "LISTO", "REVISION"].includes(e.situacion) ? h("button", { class: "btn ghost small", "data-corregir": e.codigo, onclick: () => formCorregir(e) }, "Corregir datos") : null,
         h("button", { class: "btn ghost small", onclick: () => showExpediente(e.id) }, "Ver"),
         h("button", { class: "btn ghost small", onclick: async () => openDrawer(await historialExpediente(e.id, true)) }, "Historial"))))))));
@@ -354,7 +354,9 @@ async function viewExpedientesAdmin() {
           toast(`${r.aceptados.length} al plan · ${r.rechazados.length} no entraron`, 4000);
           refresh(true);
         } catch (err) { errs.textContent = err.message; ev.target.disabled = false; }
-      } }, `Añadir ${sel.size} seleccionado(s) al plan`)), resultado));
+      } }, `Añadir ${sel.size} seleccionado(s) al plan`),
+      h("button", { class: "btn", id: "btn-sucursal-lote", disabled: sel.size ? null : true,
+        onclick: () => formFechas(null, d.expedientes.filter((x) => sel.has(x.id))) }, `Sucursal y fechas a los ${sel.size} marcados`)), resultado));
   if (S.adm.ultimoPlan) {
     const r = S.adm.ultimoPlan;
     resultado.append(h("div", { class: "section", id: "plan-lote-resultado", "data-aceptados": r.aceptados.length, "data-rechazados": r.rechazados.length },
@@ -441,25 +443,39 @@ async function formCorregir(e) {
     form));
 }
 
-function formFechas(e) {
+// E15: sucursal y rango de fechas en un solo paso, para uno o para varios expedientes (los marcados en la lista). Las
+// sucursales se eligen de las que conocen las fuentes autorizadas (o se escriben). Cada expediente se guarda con su versión.
+async function formFechas(e, varios) {
+  const lista = varios || [e];
+  const sucs = await api("/api/jornada").then((j) => j.sucursales || []).catch(() => []);
   const errs = h("div", { class: "error full", role: "alert" });
   const form = h("form", { class: "form", id: "form-fechas", onsubmit: async (ev) => {
     ev.preventDefault(); errs.textContent = "";
-    try {
-      const x = await api(`/api/expedientes/${e.id}`);
-      const body = { version: x.version };
-      for (const k of ["fecha_solicitada", "fechas_desde", "fechas_hasta"]) { const v = ev.target.elements[k].value; if (v) body[k] = v; }
-      await api(`/api/expedientes/${e.id}`, { method: "PATCH", body });
-      $("drawer").classList.add("hidden"); toast(`${e.codigo}: fechas guardadas`); S.dirty = false; refresh(true);
-    } catch (err) {
-      const d = err.detalle || {};
-      errs.replaceChildren(err.message, d.errores ? h("ul", {}, Object.entries(d.errores).map(([k, v]) => h("li", {}, `${k}: ${v}`))) : "");
+    const hechos = [], fallos = [];
+    for (const x0 of lista) {
+      try {
+        const x = await api(`/api/expedientes/${x0.id}`);
+        const body = { version: x.version };
+        for (const k of ["sucursal", "fecha_solicitada", "fechas_desde", "fechas_hasta"]) { const v = ev.target.elements[k].value.trim(); if (v) body[k] = v; }
+        await api(`/api/expedientes/${x0.id}`, { method: "PATCH", body });
+        hechos.push(x0.codigo);
+      } catch (err) {
+        const d = err.detalle || {};
+        fallos.push(`${x0.codigo}: ${err.message}` + (d.errores ? " (" + Object.entries(d.errores).map(([k, v]) => `${k}: ${v}`).join("; ") + ")" : ""));
+      }
     }
+    if (!fallos.length) { $("drawer").classList.add("hidden"); toast(`${hechos.join(", ")}: sucursal y fechas guardadas`); S.dirty = false; refresh(true); }
+    else errs.replaceChildren(hechos.length ? `Guardados: ${hechos.join(", ")}. ` : "", h("ul", {}, fallos.map((f) => h("li", {}, f))));
   } },
-    field("Fecha que pidió la persona", h("input", { type: "date", name: "fecha_solicitada", value: e.fecha_solicitada || "" })),
-    field("Acepta desde", h("input", { type: "date", name: "fechas_desde", value: e.fechas_desde || "" })),
-    field("Acepta hasta", h("input", { type: "date", name: "fechas_hasta", value: e.fechas_hasta || "" })),
-    h("button", { class: "btn primary", type: "submit" }, "Guardar fechas"), errs);
-  openDrawer(h("div", {}, h("h2", {}, `Fechas aceptables · ${e.codigo}`),
-    h("p", { class: "muted" }, "La fecha que pidió y el rango que acepta. La fecha CONFIRMADA solo la pone el portal al dar el folio."), form));
+    field("Sucursal", h("input", { name: "sucursal", list: "lista-sucursales", maxlength: 32, placeholder: "p. ej. NOR-1", value: lista.length === 1 ? (e.sucursal || "") : "" })),
+    h("datalist", { id: "lista-sucursales" }, sucs.map((s) => h("option", { value: s }))),
+    field("Fecha que pidió la persona", h("input", { type: "date", name: "fecha_solicitada", value: lista.length === 1 ? (e.fecha_solicitada || "") : "" })),
+    field("Acepta desde", h("input", { type: "date", name: "fechas_desde", value: lista.length === 1 ? (e.fechas_desde || "") : "" })),
+    field("Acepta hasta", h("input", { type: "date", name: "fechas_hasta", value: lista.length === 1 ? (e.fechas_hasta || "") : "" })),
+    h("button", { class: "btn primary", type: "submit" }, lista.length > 1 ? `Guardar en ${lista.length} expedientes` : "Guardar"), errs);
+  openDrawer(h("div", {}, h("h2", {}, lista.length > 1 ? `Sucursal y fechas · ${lista.length} expedientes` : `Sucursal y fechas · ${e.codigo}`),
+    lista.length > 1 ? h("p", {}, lista.map((x) => x.codigo).join(", ")) : null,
+    h("p", { class: "muted" }, "Con sucursal y rango, la disponibilidad que detectan las fuentes puede asignarse a estos expedientes. " +
+      (sucs.length ? `Sucursales que conocen las fuentes: ${sucs.join(", ")}. ` : "") +
+      "Los campos vacíos no cambian. La fecha CONFIRMADA solo la pone el portal al dar el folio."), form));
 }

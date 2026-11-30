@@ -800,9 +800,7 @@ async function historialExpediente(expId, abierto) {
   const det = (x) => {
     const d = x.detalle || {};
     if (x.tipo === "ESTADO") return `${d.antes || "—"} → ${d.despues || "—"}`.replace(/_/g, " ");
-    const partes = Object.entries(d).filter(([k, val]) => val !== null && val !== "" && typeof val !== "object" && k !== "sello")
-      .map(([k, val]) => `${k}: ${val}`);
-    return partes.join(" · ").slice(0, 160);
+    return historialTexto(x.tipo, d).slice(0, 220);       // E15: lenguaje claro (captura.js)
   };
   return h("details", { class: "card section", id: "historial-expediente", "data-disponible": "si", open: abierto ? true : null },
     h("summary", {}, `Historial completo del expediente ${r.codigo} (${t.linea_de_tiempo.length} eventos)`),

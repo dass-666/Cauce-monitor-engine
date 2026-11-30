@@ -37,6 +37,21 @@ def preparar(eid: int, body: PrepararIn, request: Request, user: CurrentUser = D
         raise HTTPException(e.status, {"codigo": e.codigo, "mensaje": e.mensaje}) from e
 
 
+class EnviarIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    frase: str = Field(min_length=1, max_length=20)
+
+
+@router.post("/expedientes/{eid}/forms-puesto/enviar")
+def enviar(eid: int, body: EnviarIn, request: Request, user: CurrentUser = Depends(current_user),
+           db: Database = Depends(get_db)):
+    """E15: confirmación supervisada (la persona escribe ENVIAR) del expediente que Forms tiene preparado."""
+    try:
+        return pf.enviar(db, eid, body.frase, user, utcnow(), ip=request.client.host if request.client else "")
+    except pf.Negado as e:
+        raise HTTPException(e.status, {"codigo": e.codigo, "mensaje": e.mensaje}) from e
+
+
 @router.get("/forms-puesto/cola")
 def cola(ids: str = "", user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
     try:

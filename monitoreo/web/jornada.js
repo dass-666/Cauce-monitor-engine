@@ -13,7 +13,6 @@ const jornadaHace = (ms) => { if (!ms) return "—"; const s = Math.max(0, Math.
 function jornadaControles(j) {
   if (!j.puede_controlar) return h("p", { class: "muted" }, "Solo un administrador inicia, pausa o finaliza la jornada.");
   const pedir = (accion, texto) => async (ev) => {
-    if (accion === "finalizar" && !confirm("¿Finalizar la jornada de hoy? Se detiene la observación y no se prepara nada nuevo. Puede volver a iniciarla.")) return;
     ev.target.disabled = true;
     try {
       const r = await api("/api/jornada/" + accion, { method: "POST" });
@@ -28,7 +27,24 @@ function jornadaControles(j) {
     h("button", { class: "btn primary", id: "jornada-iniciar", disabled: corre ? true : null, onclick: pedir("iniciar", j.estado === "SIN_INICIAR" ? "Jornada iniciada" : "Jornada reanudada") },
       j.estado === "EN_PAUSA" ? "Reanudar" : j.estado === "FINALIZADA" ? "Volver a iniciar" : "Iniciar jornada"),
     h("button", { class: "btn", id: "jornada-pausar", disabled: corre ? null : true, onclick: pedir("pausar", "Jornada en pausa") }, "Pausar"),
-    h("button", { class: "btn danger", id: "jornada-finalizar", disabled: j.estado === "EN_CURSO" || j.estado === "EN_PAUSA" ? null : true, onclick: pedir("finalizar", "Jornada finalizada") }, "Finalizar"));
+    h("button", { class: "btn danger", id: "jornada-finalizar", disabled: j.estado === "EN_CURSO" || j.estado === "EN_PAUSA" ? null : true,
+      onclick: () => { S.jornadaFinalizar = true; refresh(true); } }, "Finalizar"));
+}
+
+// E15: confirmación dentro de la pantalla (antes, un diálogo del navegador que algunos navegadores bloquean)
+function jornadaConfirmarFin(j) {
+  if (!S.jornadaFinalizar || !j.puede_controlar || !["EN_CURSO", "EN_PAUSA"].includes(j.estado)) return null;
+  const si = h("button", { class: "btn danger", id: "jornada-finalizar-si" }, "Sí, finalizar la jornada");
+  si.addEventListener("click", async () => {
+    si.disabled = true;
+    try { const r = await api("/api/jornada/finalizar", { method: "POST" }); toast("Jornada finalizada" + (r.observadores_detenidos ? ` · ${r.observadores_detenidos} fuente(s) en pausa` : ""), 6000); }
+    catch (e) { toast("⚠ " + e.message, 6000); }
+    S.jornadaFinalizar = false; S.dirty = false; refresh(true);
+  });
+  return h("div", { class: "jornada-confirmar", id: "jornada-confirmar", role: "alertdialog", "aria-label": "Confirmar fin de jornada" },
+    h("p", {}, h("b", {}, "¿Finalizar la jornada de hoy?"), " Se detiene la observación y no se prepara ningún formulario nuevo. ",
+      "Lo que ya está preparado en Forms sigue esperando su confirmación. Puede volver a iniciarla."),
+    h("div", { class: "actions" }, si, h("button", { class: "btn", id: "jornada-finalizar-no", onclick: () => { S.jornadaFinalizar = false; refresh(true); } }, "Cancelar")));
 }
 
 async function viewJornada() {
@@ -43,28 +59,29 @@ async function viewJornada() {
     c.sitEn = Date.now();
   }
   const por = Object.fromEntries(((st.disponible && c.sit) ? c.sit.expedientes || [] : []).map((x) => [x.id, x]));
-  const situ = (x) => (c.preparados.has(x.id) && ["SIN_ENVIO", "NO_RECIBIDO"].includes((por[x.id] || {}).veredicto)) ? "ESPERANDO" : (por[x.id] || {}).veredicto;
-  const pendientes = activos.filter((x) => (por[x.id] || {}).preparable && situ(x) !== "ESPERANDO");
-  const preparados = activos.filter((x) => situ(x) === "ESPERANDO");
-  const revisar = activos.filter((x) => ["POR_REVISAR", "DUPLICADO", "SIN_REFERENCIA"].includes(situ(x)) || x.estado === "REVISION");
+  const situ = (x) => colaSitu(por[x.id]);
+  const pendientes = activos.filter((x) => (por[x.id] || {}).preparable && ["PENDIENTE", "NO_RECIBIDO"].includes(situ(x)));
+  const preparados = activos.filter((x) => situ(x) === "PREPARADO");
+  const revisar = activos.filter((x) => ["POR_REVISAR", "DUPLICADO", "SIN_REFERENCIA", "DIFERENCIAS"].includes(situ(x)) || x.estado === "REVISION");
   const recibidos = activos.filter((x) => situ(x) === "RECIBIDO");
   const plan = j.plan || {}, pe = plan.por_estado || {};
   const corre = j.estado === "EN_CURSO" || j.estado === "SIN_INICIAR";
   const atencion = (d.atencion || []).filter((a) => a.nivel !== "info");
   const enlace = (x) => h("a", { href: "#", onclick: (ev) => { ev.preventDefault(); showExpediente(x.id); } }, h("b", {}, x.codigo));
-  const ir = h("button", { class: "btn primary", id: "jornada-ir-cola", disabled: corre && st.disponible && pendientes.length ? null : true,
-    onclick: () => { c.filtro = "pendientes"; c.pagina = 0; location.hash = "#cola"; } }, pendientes.length ? `Preparar en la Cola (${pendientes.length} pendiente(s))` : "Nada pendiente de preparar");
+  const ir = h("button", { class: "btn primary", id: "jornada-ir-cola", disabled: st.disponible && ((corre && pendientes.length) || preparados.length) ? null : true,
+    onclick: () => { c.sel = new Set(pendientes.map((x) => x.id)); colaGuardar(c); c.filtro = "pendientes"; c.pagina = 0; location.hash = "#cola"; } }, preparados.length ? `Revisar y confirmar en la Cola (${preparados.length})` : pendientes.length ? `Preparar en la Cola (${pendientes.length} pendiente(s))` : "Nada pendiente de preparar");
   return h("div", { id: "jornada", "data-estado": j.estado },
     h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Jornada ", h("span", { class: "badge " + e[0], id: "jornada-estado" }, e[1])),
       h("div", { class: "muted" }, `${j.fecha} · laboratorio, datos ficticios · Forms en modalidad ${forms.modalidad || "supervisada"} (la automática sigue apagada)`)),
       jornadaControles(j)),
+    jornadaConfirmarFin(j),
     j.estado === "EN_PAUSA" ? h("p", { class: "aviso-origen sim", id: "jornada-aviso" }, "En pausa: la observación está detenida y no se prepara ningún formulario nuevo. Lo que ya está en Forms sigue esperando su confirmación.") :
       j.estado === "FINALIZADA" ? h("p", { class: "aviso-origen sim", id: "jornada-aviso" }, "Jornada finalizada: observación detenida y preparación cerrada hasta que se vuelva a iniciar.") : null,
     h("div", { class: "grid kpis" },
       kpi("Pendientes de preparar", h("span", { id: "jornada-pendientes" }, num(pendientes.length)), `${activos.length} expediente(s) activos` + (plan.id ? ` · ${num(plan.vivos)} en el plan de hoy` : "")),
-      kpi("Preparados", h("span", { id: "jornada-preparados" }, num(preparados.length + (pe.OPERACION_PREPARADA || 0))), "falta confirmar ENVIAR en Forms"),
+      kpi("Preparados", h("span", { id: "jornada-preparados" }, num(preparados.length)), "verificados: falta confirmar en la Cola"),
       kpi("Requieren intervención", h("span", { id: "jornada-intervencion" }, num(revisar.length + atencion.length)), `${revisar.length} expediente(s) · ${atencion.length} aviso(s)`),
-      kpi("Folios confirmados", h("span", { id: "jornada-folios" }, num(recibidos.length + (pe.CONFIRMADO || 0))), "recibidos por el portal")),
+      kpi("Formularios recibidos", h("span", { id: "jornada-folios" }, num(recibidos.length)), `folio de recepción · ${num(pe.CONFIRMADO || 0)} cita(s) confirmada(s)`)),
     h("div", { class: "section" }, card("Requieren intervención",
       cauceAtencion(atencion),
       revisar.length ? table([{ t: "Expediente", f: enlace }, { t: "Estado", f: (x) => x.estado.replace(/_/g, " ") },
@@ -83,13 +100,17 @@ async function viewJornada() {
         { t: "Última lectura", f: (f) => jornadaHace(f.ultimo_latido) }], j.fuentes)
         : h("p", { class: "muted" }, "No hay fuentes configuradas."),
       h("p", { class: "muted" }, `${num(j.disponibilidad.ultimas_24h)} día(s) disponibles detectados en 24 h. Configurar fuentes: `, h("a", { href: "#fuentes-web" }, "Páginas observadas"), "."),
+      j.disponibilidad.recientes.some((r) => r.consumo === "SIN_CANDIDATOS") ? h("p", { class: "muted", id: "jornada-sin-candidatos" },
+        "«Sin candidatos»: ningún expediente acepta esa sucursal y fecha. Asígnelas en ", h("a", { href: "#expedientes" }, "Expedientes"),
+        " → marque los expedientes → «Sucursal y fechas a los marcados».") : null,
       j.disponibilidad.recientes.length ? table([{ t: "Día", f: (r) => h("b", {}, r.fecha || "—") }, { t: "Sucursal", f: (r) => r.sucursal }, { t: "Trámite", f: (r) => r.tramite },
         { t: "Lugares", num: true, f: (r) => r.unidades === null || r.unidades === undefined ? "—" : num(r.unidades) }, { t: "Uso", f: (r) => r.consumo.replace(/_/g, " ").toLowerCase() },
         { t: "Detectado", f: (r) => fmtTime(r.detectado_en) }], j.disponibilidad.recientes) : null)),
     h("div", { class: "section" }, card("Conexiones físicas", cauceConexiones(redDet))),
-    h("div", { class: "section" }, card("Resultados y folios confirmados",
-      recibidos.length ? table([{ t: "Expediente", f: enlace }, { t: "Resultado", f: () => h("span", { class: "badge b-ok" }, "Recibido") },
-        { t: "Folio", f: (x) => h("b", { "data-folio": x.id }, (por[x.id] || {}).folio || "—") }], recibidos.slice(0, JORNADA_FOLIOS))
+    h("div", { class: "section" }, card("Formularios recibidos y citas",
+      recibidos.length ? table([{ t: "Expediente", f: enlace }, { t: "Formulario", f: () => h("span", { class: "badge b-ok" }, "Recibido por el portal") },
+        { t: "Folio de recepción", f: (x) => h("b", { "data-folio": x.id }, (por[x.id] || {}).folio || "—") },
+        { t: "Cita", f: (x) => h("span", { class: "muted" }, ["CONFIRMADO", "CERRADO"].includes(x.estado) ? "confirmada" : "sin confirmar") }], recibidos.slice(0, JORNADA_FOLIOS))
         : h("p", { class: "muted" }, "Todavía no hay folios recibidos entre los expedientes activos."),
       recibidos.length > JORNADA_FOLIOS ? h("p", { class: "muted" }, `Y ${recibidos.length - JORNADA_FOLIOS} más: todos en la `, h("a", { href: "#cola", onclick: () => { c.filtro = "recibidos"; c.pagina = 0; } }, "Cola de Forms"), ", filtro «Recibidos».") : null,
       plan.id ? h("p", { class: "muted" }, `Plan de hoy: ${num(pe.CONFIRMADO || 0)} cita(s) confirmada(s) · ${num(pe.ASIGNADO || 0)} asignada(s) · ${num(pe.EN_ESPERA || 0)} en espera.`) : null)));

@@ -33,6 +33,8 @@ class FormsFalso:
         self.antiguo = False          # Forms anterior a E13: ignora el filtro y no informa referencias
         self.secreto = None           # E14: secreto compartido con Monitor (None = Forms sin él)
         self.cabeceras: list[dict] = []
+        self.trabajo: dict = {}           # E15: lo que Forms tiene preparado (GET /api/trabajo)
+        self.envios: list[dict] = []      # E15: confirmaciones pedidas desde la Cola
         self.perfiles = {"tramite_lab": dict(PERFIL), "pendiente": dict(PERFIL, archivo="pendiente", estado="pendiente_revision")}
         yo = self
 
@@ -65,6 +67,8 @@ class FormsFalso:
                     if ref is None:      # como Forms E13: sin filtro no muestra referencias
                         ops = [{k: v for k, v in o.items() if k != "referencia"} for o in ops]
                     return self._json(200, {"operaciones": ops})
+                if self.path == "/api/trabajo":
+                    return self._json(200, yo.trabajo)
                 if self.path == "/api/modalidad":
                     return self._json(200, {"modalidad": "supervisada"})
                 if self.path.startswith("/api/perfiles-formulario/"):
@@ -75,6 +79,13 @@ class FormsFalso:
             def do_POST(self):
                 n = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(n) or b"{}")
+                if self.path == "/api/expediente/enviar":          # E15: como Forms, solo el expediente preparado
+                    yo.envios.append(body)
+                    if (yo.trabajo.get("expediente_preparado") or {}).get("referencia") != body.get("referencia"):
+                        return self._json(409, {"detail": "El expediente preparado en Forms no es ese"})
+                    yo.operaciones.append({"id": f"op-{len(yo.envios)}", "estado": "confirmada", "folio": f"LAB-{len(yo.envios)}",
+                                           "situacion": "cerrada", "referencia": body.get("referencia")})
+                    return self._json(200, {"confirmado_recepcion": True, "nota": "Recepción confirmada", "operacion": {"estado": "confirmada"}})
                 yo.recibido.append(body)
                 exp = body.get("expediente") or {}
                 res = [{"field_key": f"tramite::{c['logico']}", "status": "ok", "expected": "NO DEBE SALIR", "actual": "x",
@@ -312,3 +323,32 @@ def test_e15_cola_varios_expedientes_sin_duplicados_y_solo_los_visibles(lab, for
     op = next(iter(lab.ops.values()))
     r = lab.c.get("/api/forms-puesto/cola", headers=op, params={"ids": f"{a['id']},{b['id']},{c['id']}"})
     assert r.status_code == 200 and r.json()["expedientes"] == []               # no son suyos
+
+
+def test_e15_cola_confirma_solo_el_preparado_y_no_vuelve_a_preparar_lo_recibido(lab, forms):
+    """La Cola confirma el envío (la persona escribe ENVIAR) solo del expediente que Forms tiene preparado y verificado;
+    el estado «preparado» sale de Forms, no de la página; lo recibido ya no se prepara."""
+    a, b = crear(lab), crear(lab)
+    with lab.db.session() as s:
+        from monitoreo.models import Expediente
+        ref = {e["id"]: s.get(Expediente, e["id"]).id_registro_previo for e in (a, b)}
+    env = lambda e, frase="ENVIAR": lab.c.post(f"/api/expedientes/{e['id']}/forms-puesto/enviar", headers=lab.h, json={"frase": frase})
+    assert env(a).json()["detail"]["codigo"] == "NO_PREPARADO"                    # nada preparado en Forms
+    forms.trabajo = {"en_curso": {"fila": 1}, "expediente_preparado": {"perfil": "tramite_lab", "referencia": ref[a["id"]], "faltan": []},
+                     "ultimo_relleno": {"ok": False, "campos_con_diferencias": ["Número de expediente"]}}
+    cola = lambda: {x["id"]: x for x in lab.c.get("/api/forms-puesto/cola", headers=lab.h, params={"ids": f"{a['id']},{b['id']}"}).json()["expedientes"]}
+    assert cola()[a["id"]]["en_forms"] == "CON_DIFERENCIAS" and cola()[a["id"]]["diferencias"] == ["Número de expediente"]
+    assert env(a).json()["detail"]["codigo"] == "NO_PREPARADO" and forms.envios == []      # con diferencias no se envía
+    forms.trabajo["ultimo_relleno"] = {"ok": True, "campos_con_diferencias": []}
+    assert cola()[a["id"]]["en_forms"] == "PREPARADO" and "en_forms" not in cola()[b["id"]]
+    assert env(a, "enviar").status_code == 422                                     # la frase exacta
+    assert env(b).json()["detail"]["codigo"] == "NO_PREPARADO"                     # solo el que Forms tiene preparado
+    r = env(a)
+    assert r.status_code == 200 and (r.json()["veredicto"], r.json()["folio"]) == ("RECIBIDO", "LAB-1"), r.text
+    assert forms.envios == [{"referencia": ref[a["id"]], "frase": "ENVIAR"}]
+    assert env(a).json()["detail"]["codigo"] == "YA_ENVIADO" and len(forms.envios) == 1      # una confirmación, un envío
+    r = _preparar(lab, a["id"])
+    assert r.status_code == 409 and r.json()["detail"]["codigo"] == "YA_RECIBIDO"             # lo recibido no se prepara
+    with lab.db.session() as s:
+        tipos = [e.tipo for e in s.scalars(select(ExpedienteEvento).where(ExpedienteEvento.expediente_id == a["id"]))]
+    assert "ENVIO_CONFIRMADO" in tipos and "RESULTADO_FORMULARIO" in tipos

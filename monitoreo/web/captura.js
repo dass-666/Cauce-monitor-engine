@@ -148,12 +148,56 @@ async function showExpediente(id, paso) {
     formsBox,
     h("h3", {}, "Historial"),
     h("ul", { class: "timeline" }, e.historial.slice().reverse().map((x) => h("li", {},
-      h("b", {}, x.tipo === "ESTADO" ? `${x.detalle.antes} → ${x.detalle.despues}`.replace(/_/g, " ") : x.tipo.replace(/_/g, " ")),
+      h("b", {}, x.tipo === "ESTADO" ? `${x.detalle.antes} → ${x.detalle.despues}`.replace(/_/g, " ") : historialTitulo(x.tipo)),
       h("span", { class: "muted" }, ` · ${fmtTime(x.ts)} · ${x.actor}`),
       x.asignacion ? h("span", { class: "muted" }, ` · asignación #${x.asignacion}`) : null,
-      x.detalle && Object.keys(x.detalle).length && x.tipo !== "ESTADO" ? h("div", { class: "muted mono" }, JSON.stringify(x.detalle)) : null))));
+      x.detalle && Object.keys(x.detalle).length && x.tipo !== "ESTADO" ? h("div", { class: "muted historial-texto" }, historialTexto(x.tipo, x.detalle)) : null))));
   await pintarFlujo(flujo, e, viva, conf, paso);
   await pintarFormsPuesto(formsBox, e);
+}
+
+// E15 · Historial en lenguaje claro (sin JSON): un título por tipo de evento y una frase con lo que importa.
+const HIST_TITULO = {
+  CREADO: "Alta del expediente", MODIFICADO: "Datos corregidos", IMPORTADO: "Importado de una lista",
+  CONSENTIMIENTO_REGISTRADO: "Consentimiento registrado", CONSENTIMIENTO_REVOCADO: "Consentimiento revocado",
+  SOLICITUD_CREADA: "Solicitud al motor creada", FORMULARIO_PREPARADO: "Formulario preparado en Forms",
+  ENVIO_CONFIRMADO: "Envío confirmado (ENVIAR)", RESULTADO_FORMULARIO: "Resultado del formulario",
+  RESERVACION_CONFIRMADA: "Cita confirmada", RESERVACION_CANCELADA: "Cita cancelada", PLAN_AGREGADO: "Incorporado al plan del día",
+  PLAN_RETIRADO: "Retirado del plan del día", DISPONIBILIDAD_DETECTADA: "Disponibilidad detectada",
+};
+const HIST_CAMPO = { id_registro_previo: "registro previo", tipo_tramite: "trámite", fecha_nacimiento: "fecha de nacimiento",
+  fechas_desde: "acepta desde", fechas_hasta: "acepta hasta", fecha_solicitada: "fecha pedida", sucursal: "sucursal",
+  telefono: "teléfono", correo: "correo", nombre: "nombre", region: "región", operacion: "operación", folio_anterior: "folio anterior" };
+const HIST_VEREDICTO = { RECIBIDO: "formulario recibido por el portal", POR_REVISAR: "resultado incierto: se revisa en Forms",
+  DUPLICADO: "dos recepciones del mismo expediente: revisar", NO_RECIBIDO: "el portal no lo recibió", SIN_ENVIO: "todavía sin envío" };
+function historialTitulo(tipo) {
+  if (HIST_TITULO[tipo]) return HIST_TITULO[tipo];
+  const s = String(tipo || "").replace(/_/g, " ").toLowerCase();
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+function historialTexto(tipo, d) {
+  d = d || {};
+  const campos = (l) => (l || []).map((k) => HIST_CAMPO[k] || String(k).replace(/_/g, " ")).join(", ");
+  switch (tipo) {
+    case "FORMULARIO_PREPARADO":
+      return `Perfil «${d.perfil || "—"}»: ` + (d.verificado && d.envio_permitido ? "rellenado y verificado, listo para confirmar."
+        : d.ok === false ? `Forms no lo preparó${d.forms_status ? ` (respuesta ${d.forms_status})` : ""}.`
+          : "quedó con diferencias; Forms no lo envía.") + (d.faltan && d.faltan.length ? ` Faltan: ${campos(d.faltan)}.` : "") +
+        (d.datos && d.datos.length ? ` Datos que salieron de Monitor: ${campos(d.datos)}.` : "") + (d.por_etapas ? " Formulario de varias etapas." : "");
+    case "RESULTADO_FORMULARIO":
+      return (HIST_VEREDICTO[d.veredicto] || d.veredicto || "—") + (d.folio ? ` · folio de recepción ${d.folio}` : "") + ".";
+    case "ENVIO_CONFIRMADO":
+      return "La persona escribió ENVIAR en la Cola y Forms pulsó el botón de envío de este expediente" + (d.estado ? ` (operación ${String(d.estado).replace(/_/g, " ")})` : "") + ".";
+    case "MODIFICADO": return d.campos && d.campos.length ? `Cambió: ${campos(d.campos)}.` : "Datos corregidos.";
+    case "CREADO": return d.campos && d.campos.length ? `Con ${d.campos.length} dato(s).` : "Alta del expediente.";
+    case "CONSENTIMIENTO_REGISTRADO": return `Consentimiento ${d.consentimiento || ""}` + (d.medio ? ` por ${String(d.medio).replace(/_/g, " ").toLowerCase()}` : "") + ".";
+    case "SOLICITUD_CREADA": return `Solicitud ${d.solicitud || ""}` + (d.modo ? `, reservación ${d.modo === "POR_DIA" ? "por día" : "por horario"}` : "") + ".";
+    default: {
+      const si = (v) => v === true ? "sí" : v === false ? "no" : Array.isArray(v) ? v.map((x) => typeof x === "object" ? "…" : x).join(", ") : typeof v === "object" ? "…" : v;
+      return Object.entries(d).filter(([k, v]) => v !== null && v !== "" && k !== "sello" && !(Array.isArray(v) && !v.length))
+        .map(([k, v]) => `${HIST_CAMPO[k] || k.replace(/_/g, " ")}: ${si(v)}`).join(" · ").slice(0, 220);
+    }
+  }
 }
 
 // E14: con el puesto aislado, la dirección de Forms (con su testigo de sesión) la entrega Monitor a quien inició sesión.
@@ -188,7 +232,17 @@ async function pintarFormsPuesto(box, e) {
   etapas.checked = localStorage.getItem("cauce.forms.etapas." + sel.value) === "1";
   sel.addEventListener("change", () => { etapas.checked = localStorage.getItem("cauce.forms.etapas." + sel.value) === "1"; });
   const out = h("div", { id: "forms-resultado", "aria-live": "polite" });
-  const btn = h("button", { class: "btn primary", id: "btn-forms-preparar", disabled: aprobados.length ? null : true }, "Preparar en Forms");
+  // E15: lo que Forms ya recibió o tiene por revisar no se vuelve a preparar (Monitor también lo rechaza)
+  const sit = await api("/api/forms-puesto/cola?ids=" + e.id).then((r) => (r.expedientes || [])[0]).catch(() => null);
+  const cerrado = sit && ["RECIBIDO", "POR_REVISAR", "DUPLICADO"].includes(sit.veredicto);
+  const aviso = sit ? h("p", { id: "forms-situacion", "data-veredicto": sit.veredicto },
+    h("span", { class: "badge " + (sit.veredicto === "RECIBIDO" ? "b-ok" : cerrado ? "b-warn" : sit.en_forms === "PREPARADO" ? "b-info" : sit.en_forms ? "b-bad" : "") },
+      sit.veredicto === "RECIBIDO" ? `Formulario recibido por el portal · folio ${sit.folio}` : sit.veredicto === "POR_REVISAR" ? "Envío con resultado incierto: se revisa en Forms"
+        : sit.veredicto === "DUPLICADO" ? "¡Dos recepciones! Revísalo" : sit.en_forms === "PREPARADO" ? "Preparado y verificado: confírmelo en la Cola de Forms"
+          : sit.en_forms ? "Preparado con diferencias: Forms no lo envía" : "Formulario sin enviar"),
+    sit.veredicto === "RECIBIDO" ? " La cita se confirma aparte: recibir el formulario no la confirma." : "") : null;
+  const btn = h("button", { class: "btn primary", id: "btn-forms-preparar", disabled: aprobados.length && !cerrado ? null : true,
+    title: cerrado ? "Ya recibido o por revisar: no se prepara otra vez" : "" }, "Preparar en Forms");
   btn.addEventListener("click", async () => {
     btn.disabled = true;
     out.replaceChildren(h("p", { class: "muted" }, "Forms está abriendo el formulario, rellenando y verificando…"));
@@ -216,7 +270,7 @@ async function pintarFormsPuesto(box, e) {
           abrirForms(r.forms_url))].filter(Boolean));
     } catch (err) {
       out.replaceChildren(h("p", { class: "error", id: "forms-veredicto" }, "⚠ " + err.message));
-    } finally { btn.disabled = aprobados.length ? null : true; }
+    } finally { btn.disabled = aprobados.length && !cerrado ? null : true; }
   });
   const conc = h("div", { id: "forms-conciliacion", "aria-live": "polite" });
   const VERED = { RECIBIDO: ["b-ok", "Recibido por el portal"], DUPLICADO: ["b-bad", "¡Dos recepciones! Revísalo"],
@@ -234,7 +288,7 @@ async function pintarFormsPuesto(box, e) {
     } catch (err) { conc.replaceChildren(h("p", { class: "error", id: "forms-conciliado" }, "⚠ " + err.message)); }
     finally { btnConc.disabled = null; }
   });
-  box.replaceChildren(...[titulo,
+  box.replaceChildren(...[titulo, aviso,
     h("p", { class: "muted" }, "Elige un perfil aprobado. Solo viajan al puesto Forms de este equipo los datos que ese perfil usa, " +
       "y solo con el consentimiento vigente. Forms no envía nada todavía."),
     aprobados.length ? h("div", { class: "form" }, field("Perfil", sel),

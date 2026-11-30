@@ -164,9 +164,13 @@ def resumen(db, now: datetime, vivos: dict | None = None) -> dict:
               for e in s.scalars(select(ObservacionEvento).where(ObservacionEvento.tipo == "DIA_DISPONIBLE",
                                                                  ObservacionEvento.registrado_en >= desde)
                                  .order_by(ObservacionEvento.id.desc()).limit(12))]
+        # sucursales conocidas (para asignarlas sin escribirlas de memoria): las que vieron las fuentes y las de los observadores
+        sucursales = sorted({x for x in s.scalars(select(ObservacionEvento.sucursal).where(ObservacionEvento.registrado_en >= now - timedelta(days=30))
+                                                 .distinct().limit(100)) if x}
+                            | {c["sucursal"] for c in fuentes if c.get("sucursal")})
         n24 = s.scalar(select(func.count()).select_from(ObservacionEvento).where(
             ObservacionEvento.tipo == "DIA_DISPONIBLE", ObservacionEvento.registrado_en >= desde)) or 0
     return {"fecha": zona.hoy(now).isoformat(),
             "estado": SIN_INICIAR if p is None else _DE_PLAN.get(p.estado, EN_CURSO),
-            "plan": plan, "fuentes": fuentes,
+            "plan": plan, "fuentes": fuentes, "sucursales": sucursales,
             "disponibilidad": {"ultimas_24h": n24, "recientes": ev}}
