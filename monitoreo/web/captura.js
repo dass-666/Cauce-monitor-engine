@@ -478,7 +478,7 @@ function mostrarRevision(box, e, r) {
     table([{ t: "Campo del portal", f: (c) => c.etiqueta }, { t: "Valor", f: (c) => h("span", { class: "mono" }, c.valor ?? "—") },
       { t: "Origen", f: (c) => c.origen }, { t: "", f: (c) => badge(c.listo ? "OK" : "ERROR") }], auto),
     rev.faltan.length ? h("p", { class: "error" }, "Faltan datos obligatorios: " + rev.faltan.join(", ") + ". Corrige el expediente antes de enviar.") : null,
-    labOn() ? formsVerificar(e, () => { chk.checked = true; enviar.disabled = !rev.listo; }) : null,
+    labOn() ? formsVerificar(e) : null,      // verificación automática: informa; «He revisado» lo marca SIEMPRE el operador
     manuales.length ? h("div", { class: "section", id: "captura-manual" }, h("h3", {}, "Captura manual (la teclea el operador)"),
       h("p", { class: "muted" }, "El motor no escribe ni guarda estos datos: se envían al portal solo en este paso."),
       manuales.map((m) => m.nodo)) : null,
@@ -489,8 +489,9 @@ function mostrarRevision(box, e, r) {
 
 // E15 · Ventanilla + Forms: Forms abre la página del portal de citas con el perfil aprobado, rellena con los datos del
 // expediente (los que ya tiene Monitor) y verifica campo a campo, SIN enviar nada (no deja aprobación de envío). Si todo
-// cuadra, marca la revisión: el operador solo teclea lo manual, elige el día y confirma, como siempre.
-function formsVerificar(e, alVerificar) {
+// cuadra, lo dice; la aprobación («He revisado») sigue siendo expresa del operador, que además teclea lo manual, elige el
+// día y confirma, como siempre.
+function formsVerificar(e) {
   const box = h("div", { class: "section forms-verificar", id: "forms-verificar" });
   (async () => {
     let st;
@@ -509,13 +510,12 @@ function formsVerificar(e, alVerificar) {
         const ok = r.verificado_sin_diferencias;
         out.replaceChildren(h("p", { id: "forms-verificar-veredicto", "data-ok": ok ? "si" : "no" },
           h("span", { class: "badge " + (ok ? "b-ok" : "b-bad") }, ok ? "Datos del expediente verificados en el formulario del portal" : "Hay campos que no encajan"),
-          ok ? " Revisión marcada: falta solo lo manual." : ""),
+          ok ? " Es una comprobación automática: la aprobación («He revisado») es suya." : ""),
           r.campos && r.campos.length ? h("ul", { class: "cola-campos" }, r.campos.map((c) => h("li", {},
             h("span", { class: "badge " + (ESTADO_CAMPO[c.estado] || "") }, ["ok", "ok_normalizado"].includes(c.estado) ? "verificado" : c.estado === "omitido" ? "manual" : c.estado),
             " ", String(c.campo || "").replace(/^[^:]*::/, "")))) : "",
           (r.faltan || []).filter((f) => !(r.manuales || []).includes(f)).length ? h("p", { class: "error" }, "Faltan en el expediente: " + r.faltan.filter((f) => !(r.manuales || []).includes(f)).join(", ")) : "",
           (r.manuales || []).length ? h("p", { class: "muted" }, "Los teclea el operador (no están en Monitor): " + r.manuales.join(", ") + ".") : "");
-        if (ok) alVerificar();
       } catch (err) { out.replaceChildren(h("p", { class: "error", id: "forms-verificar-veredicto" }, "⚠ " + err.message)); }
       finally { btn.disabled = false; }
     });
