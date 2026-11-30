@@ -136,6 +136,7 @@ def finalizar(db, usuario: str, now: datetime) -> dict:
 def resumen(db, now: datetime, vivos: dict | None = None) -> dict:
     """Lo que el panel necesita y no daba ya otra API: estado de la jornada, plan, observación y disponibilidad
     detectada (sin datos de personas)."""
+    from . import fuentes_web as fw
     from .observador import ACTIVO, DETENIDO_POR_FALLOS
     now = _naive(now)
     vivos = vivos or {}
@@ -153,7 +154,7 @@ def resumen(db, now: datetime, vivos: dict | None = None) -> dict:
             sit = ("OBSERVANDO" if c.activo and c.estado == ACTIVO else
                    "EN_PAUSA" if (c.motivo or "").startswith(MARCA) else
                    "FALLO" if c.estado == DETENIDO_POR_FALLOS else "DETENIDA")
-            fuentes.append({"clave": c.clave, "nombre": c.clave.split("web-", 1)[-1] if c.url else c.clave,
+            fuentes.append({"clave": c.clave, "nombre": c.clave[len(fw.PREFIJO):] if c.url and c.clave.startswith(fw.PREFIJO) else c.clave,
                             "tipo": "pagina" if c.url else "calendario", "sucursal": c.sucursal, "tramite": c.tramite,
                             "situacion": sit, "estrategia": c.estrategia, "ultimo_latido": v.get("ultimo_latido"),
                             "motivo": c.motivo if sit in ("FALLO", "DETENIDA") else None})

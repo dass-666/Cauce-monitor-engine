@@ -7,6 +7,7 @@ const JORNADA_E = {
   SIN_INICIAR: ["", "Sin iniciar"], EN_CURSO: ["b-ok", "En curso"], EN_PAUSA: ["b-warn", "En pausa"], FINALIZADA: ["b-info", "Finalizada"],
 };
 const JORNADA_FUENTE = { OBSERVANDO: ["b-ok", "Observando"], EN_PAUSA: ["b-warn", "En pausa (jornada)"], FALLO: ["b-bad", "Detenida por fallos"], DETENIDA: ["", "Detenida"] };
+const JORNADA_FOLIOS = 8;
 const jornadaHace = (ms) => { if (!ms) return "—"; const s = Math.max(0, Math.round((Date.now() - ms) / 1000)); return s < 60 ? `hace ${s} s` : s < 3600 ? `hace ${Math.round(s / 60)} min` : `hace ${Math.round(s / 3600)} h`; };
 
 function jornadaControles(j) {
@@ -25,7 +26,7 @@ function jornadaControles(j) {
   const corre = j.estado === "EN_CURSO";
   return h("div", { class: "actions", id: "jornada-controles" },
     h("button", { class: "btn primary", id: "jornada-iniciar", disabled: corre ? true : null, onclick: pedir("iniciar", j.estado === "SIN_INICIAR" ? "Jornada iniciada" : "Jornada reanudada") },
-      j.estado === "SIN_INICIAR" ? "Iniciar jornada" : j.estado === "FINALIZADA" ? "Volver a iniciar" : "Reanudar"),
+      j.estado === "EN_PAUSA" ? "Reanudar" : j.estado === "FINALIZADA" ? "Volver a iniciar" : "Iniciar jornada"),
     h("button", { class: "btn", id: "jornada-pausar", disabled: corre ? null : true, onclick: pedir("pausar", "Jornada en pausa") }, "Pausar"),
     h("button", { class: "btn danger", id: "jornada-finalizar", disabled: j.estado === "EN_CURSO" || j.estado === "EN_PAUSA" ? null : true, onclick: pedir("finalizar", "Jornada finalizada") }, "Finalizar"));
 }
@@ -88,7 +89,8 @@ async function viewJornada() {
     h("div", { class: "section" }, card("Conexiones físicas", cauceConexiones(redDet))),
     h("div", { class: "section" }, card("Resultados y folios confirmados",
       recibidos.length ? table([{ t: "Expediente", f: enlace }, { t: "Resultado", f: () => h("span", { class: "badge b-ok" }, "Recibido") },
-        { t: "Folio", f: (x) => h("b", { "data-folio": x.id }, (por[x.id] || {}).folio || "—") }], recibidos)
+        { t: "Folio", f: (x) => h("b", { "data-folio": x.id }, (por[x.id] || {}).folio || "—") }], recibidos.slice(0, JORNADA_FOLIOS))
         : h("p", { class: "muted" }, "Todavía no hay folios recibidos entre los expedientes activos."),
+      recibidos.length > JORNADA_FOLIOS ? h("p", { class: "muted" }, `Y ${recibidos.length - JORNADA_FOLIOS} más: todos en la `, h("a", { href: "#cola", onclick: () => { c.filtro = "recibidos"; c.pagina = 0; } }, "Cola de Forms"), ", filtro «Recibidos».") : null,
       plan.id ? h("p", { class: "muted" }, `Plan de hoy: ${num(pe.CONFIRMADO || 0)} cita(s) confirmada(s) · ${num(pe.ASIGNADO || 0)} asignada(s) · ${num(pe.EN_ESPERA || 0)} en espera.`) : null)));
 }
