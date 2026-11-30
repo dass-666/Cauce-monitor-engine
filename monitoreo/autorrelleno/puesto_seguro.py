@@ -148,7 +148,6 @@ def dominios(env: dict) -> list[str]:
 # ------------------------------------------------------------------ E15 · dominios autorizados desde la interfaz
 import re as _re
 _DOMINIO = _re.compile(r"^(?=.{4,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
-_SHA = _re.compile(r"^[0-9a-f]{64}$")
 
 
 class DominioInvalido(ValueError):
@@ -182,31 +181,18 @@ def _guardar_dominios(env: dict, hosts: list[str], aut: dict) -> None:
             log.warning("no se pudo actualizar la copia de dominios de Forms: se actualiza al reiniciar Cauce")
 
 
-def autorizar_dominio(env: dict, dominio: str, ref: str, documento_sha256: str, vigente_hasta: str, usuario: str) -> dict:
-    """Incorpora un dominio EXPRESAMENTE autorizado: referencia del documento, su huella SHA-256 (el documento no se sube)
-    y la fecha hasta la que vale. Sin los tres, no entra. No abre nada: se aplica al abrir el puesto la próxima vez."""
-    from datetime import date
+def autorizar_dominio(env: dict, dominio: str, usuario: str) -> dict:
+    """Registra un dominio para observación y operación (lo decide el administrador; sin documentos dentro del programa).
+    No abre nada: el proxy del puesto aislado y Forms lo aplican desde la próxima apertura del puesto."""
     h = (dominio or "").strip().lower().rstrip(".")
+    if h.startswith(("http://", "https://")):
+        h = h.split("://", 1)[1].split("/", 1)[0]
     if not _DOMINIO.match(h) or h in ("localhost",):
-        raise DominioInvalido("Escriba solo el nombre del dominio (p. ej. citas.ejemplo.gob), sin https:// ni rutas.")
-    ref = (ref or "").strip()
-    if not 3 <= len(ref) <= 64:
-        raise DominioInvalido("Referencia de la autorización escrita: de 3 a 64 caracteres.")
-    sha = (documento_sha256 or "").strip().lower()
-    if not _SHA.match(sha):
-        raise DominioInvalido("Huella SHA-256 del documento de autorización (64 caracteres hexadecimales).")
-    try:
-        hasta = date.fromisoformat(vigente_hasta)
-    except (TypeError, ValueError):
-        raise DominioInvalido("Fecha «vigente hasta» con la forma AAAA-MM-DD.") from None
-    hoy = datetime.now(timezone.utc).date()
-    if not hoy <= hasta <= hoy + timedelta(days=731):
-        raise DominioInvalido("La autorización debe estar vigente (hasta dos años).")
+        raise DominioInvalido("Escriba solo el nombre del dominio (p. ej. citas.ejemplo.gob).")
     actual = {x["dominio"]: x for x in autorizaciones(env)}
     hosts = sorted(set(actual) | {h})
     aut = {k: {c: v for c, v in x.items() if c in ("ref", "documento_sha256", "vigente_hasta", "por", "en")} for k, x in actual.items()}
-    aut[h] = {"ref": ref, "documento_sha256": sha, "vigente_hasta": hasta.isoformat(), "por": usuario[:64],
-              "en": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    aut[h] = {"por": usuario[:64], "en": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     _guardar_dominios(env, hosts, aut)
     return {"dominio": h, **aut[h]}
 
@@ -222,12 +208,10 @@ def retirar_dominio(env: dict, dominio: str) -> bool:
     return True
 
 
-def autorizacion_de(env: dict, host: str) -> dict | None:
-    """La autorización vigente registrada para ese dominio (para no volver a teclearla al configurar una fuente)."""
-    for x in autorizaciones(env):
-        if x["dominio"] == host and x.get("vigente") and x.get("ref") and x.get("documento_sha256"):
-            return {"ref": x["ref"], "documento_sha256": x["documento_sha256"], "vigente_hasta": x["vigente_hasta"]}
-    return None
+def registrado(env: dict, host: str) -> bool:
+    """¿Está ese dominio registrado (y vigente) para observación y operación?"""
+    return host in set(dominios(env))
+
 
 
 def entorno_forms(env: dict) -> dict:

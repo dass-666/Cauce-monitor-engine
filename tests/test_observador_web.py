@@ -109,15 +109,11 @@ def test_validacion_de_fuentes_y_permisos_de_sitios():
     with pytest.raises(fw.FuenteInvalida, match="producción"):
         fw.validar(base, produccion=True)
     ext = {**base, "url": "https://citas.ejemplo.test/turnos"}
-    with pytest.raises(fw.FuenteInvalida, match="MONITOREO_OBSERVADOR_HOSTS"):
+    with pytest.raises(fw.FuenteInvalida, match="no está registrado"):        # observar exige el dominio registrado
         fw.validar(ext, produccion=False, env={})
     env = {"MONITOREO_OBSERVADOR_HOSTS": "citas.ejemplo.test"}
-    with pytest.raises(fw.FuenteInvalida, match="autorización escrita"):
-        fw.validar(ext, produccion=False, env=env)
-    aut = {"ref": "AUT-2026-01", "documento_sha256": "a" * 64, "vigente_hasta": "2099-12-31"}
-    assert fw.validar({**ext, "autorizacion": aut}, produccion=False, env=env)["autorizacion"]["host"] == "citas.ejemplo.test"
-    with pytest.raises(fw.FuenteInvalida, match="vencida"):
-        fw.validar({**ext, "autorizacion": {**aut, "vigente_hasta": "2020-01-01"}}, produccion=False, env=env)
+    assert fw.validar(ext, produccion=False, env=env)["autorizacion"]["host"] == "citas.ejemplo.test"   # sin documentos
+    aut = None
     with pytest.raises(fw.FuenteInvalida, match="https"):
         fw.validar({**ext, "url": "http://citas.ejemplo.test/t", "autorizacion": aut}, produccion=False, env=env)
     with pytest.raises(fw.FuenteInvalida, match="tabla"):

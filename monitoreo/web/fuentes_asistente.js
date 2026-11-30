@@ -3,7 +3,7 @@
 // eligiendo de listas (sin escribir selectores) → 4 vista previa de lo reconocido → 5 guardar y activar.
 // Reutiliza el analizador del observador universal (POST /api/fuentes-web/analizar) y las API de siempre (probar y
 // guardar). Las reglas de acceso las aplica el servidor: local solo en laboratorio; otros sitios, https + host permitido
-// + autorización escrita vigente. Ante un control de acceso o una estructura ambigua, el asistente se detiene.
+// + dominio registrado para observarla (analizar: basta que el sitio admita la lectura). Ante un control de acceso o una estructura ambigua, el asistente se detiene.
 "use strict";
 
 S.fwa = S.fwa || { paso: 1, datos: null, cand: 0, resultado: null, probado: null };
@@ -44,8 +44,6 @@ function fwaCuerpo(form, cand) {
   const cuerpo = { nombre: v("nombre"), url: v("url"), tramite: v("tramite"), sucursal: ubi ? null : (v("sucursal") || null),
     estrategia, perfil };
   if (+intervalo) cuerpo.intervalo_visual_ms = +intervalo;
-  if (v("aut_ref") || v("aut_sha") || v("aut_hasta"))
-    cuerpo.autorizacion = { ref: v("aut_ref"), documento_sha256: v("aut_sha").toLowerCase(), vigente_hasta: v("aut_hasta") };
   return cuerpo;
 }
 
@@ -62,20 +60,16 @@ function fwAsistente() {
   const url = h("input", { name: "url", value: d.url || "", placeholder: "http://127.0.0.1:8770/turnos.html", required: true });
   const nombre = h("input", { name: "nombre", value: d.nombre || "", placeholder: "turnos-norte", maxlength: 41 });
   const tram = h("select", { name: "tramite" }, Object.entries(TRAMITES).map(([k, v]) => h("option", { value: k, selected: d.tramite === k ? true : null }, v)));
-  const aut = h("details", { class: "full" }, h("summary", {}, "Sitio externo: autorización escrita (obligatoria fuera de 127.0.0.1)"),
-    h("div", { class: "form" }, campo("Referencia", h("input", { name: "aut_ref", value: d.aut_ref || "" })),
-      campo("Huella SHA-256 del documento", h("input", { name: "aut_sha", class: "mono", value: d.aut_sha || "" })),
-      campo("Vigente hasta", h("input", { name: "aut_hasta", type: "date", value: d.aut_hasta || "" }))));
+  const aut = h("p", { class: "muted full" }, "Sitio externo: se puede analizar si es público y admite la lectura automática; para guardarlo y observarlo, registre antes su dominio en «Estado de Cauce → Dominios autorizados».");
   const analizar = h("button", { class: "btn primary", id: "fwa-analizar", type: "button" }, a.ocupado === "analizar" ? "Analizando (solo lectura)…" : "Analizar la página");
   analizar.disabled = !!a.ocupado;
   analizar.addEventListener("click", async () => {
     errs.textContent = "";
     if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(nombre.value.trim())) { errs.textContent = "Nombre: minúsculas, dígitos y guiones (2–41)."; return; }
-    a.datos = { url: url.value.trim(), nombre: nombre.value.trim(), tramite: tram.value, aut_ref: form.elements.aut_ref.value, aut_sha: form.elements.aut_sha.value, aut_hasta: form.elements.aut_hasta.value };
+    a.datos = { url: url.value.trim(), nombre: nombre.value.trim(), tramite: tram.value };
     a.ocupado = "analizar"; a.analisis = null; a.resultado = null; a.probado = null; a.cand = 0; refresh(true);
     try {
       const body = { url: a.datos.url };
-      if (!local()) body.autorizacion = { ref: a.datos.aut_ref, documento_sha256: (a.datos.aut_sha || "").toLowerCase(), vigente_hasta: a.datos.aut_hasta };
       a.analisis = await api("/api/fuentes-web/analizar", { method: "POST", body });
       a.paso = a.analisis.candidatos && a.analisis.candidatos.length ? 3 : 2;
     } catch (e) { a.analisis = { estado: "ERROR", motivo: e.message, candidatos: [] }; a.paso = 2; }

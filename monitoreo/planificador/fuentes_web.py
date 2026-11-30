@@ -169,7 +169,38 @@ def _hosts_permitidos(env=None) -> set[str]:
     return {h.strip().lower() for h in raw.split(",") if _HOST.match(h.strip().lower())} | set(ps.dominios(dict(e)))
 
 
-def validar_url(url, autorizacion, hoy: date | None = None, produccion: bool | None = None, env=None) -> dict | None:
+def _robots_permite(url: str, timeout_s: float = 10.0) -> bool:
+    """¿Admite el sitio una lectura automática de esa página? (robots.txt; sin robots.txt, sí). Si no se puede saber, no."""
+    import urllib.error
+    import urllib.request
+    from urllib import robotparser
+    u = urlsplit(url)
+    base = f"{u.scheme}://{u.netloc}"
+    rp = robotparser.RobotFileParser()
+    try:
+        r = urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
+            urllib.request.Request(base + "/robots.txt", headers={"User-Agent": AGENTE}), timeout=timeout_s)
+        rp.parse(r.read(200_000).decode("utf-8", "replace").splitlines())
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            return False                       # el sitio cierra la lectura automática
+        rp.parse([])                           # 404 y similares: sin reglas
+    except (OSError, ValueError):
+        raise FuenteInvalida("url", "no se pudo comprobar si el sitio admite lectura automática (robots.txt)") from None
+    return rp.can_fetch(AGENTE, url)
+
+
+AGENTE = "CauceObservador"
+
+
+def validar_url(url, autorizacion=None, hoy: date | None = None, produccion: bool | None = None, env=None,
+                solo_lectura: bool = False) -> dict | None:
+    """Reglas de acceso de una página. Local (127.0.0.1): solo laboratorio. Externa: https, y
+    - para OBSERVAR u operar, su dominio registrado por un administrador («Estado de Cauce → Dominios autorizados» o
+      MONITOREO_OBSERVADOR_HOSTS al instalar);
+    - para ANALIZARLA o verla una vez (solo lectura, un GET, sin guardar), basta con que el sitio admita la lectura
+      automática (robots.txt). Los límites del sitio (CAPTCHA, inicio de sesión, 401/403/429) detienen igual.
+    `autorizacion` se conserva por compatibilidad: ya no se exige ningún documento dentro del programa."""
     _texto(url, "url", 300)
     u = urlsplit(url)
     host = (u.hostname or "").lower()
@@ -184,28 +215,17 @@ def validar_url(url, autorizacion, hoy: date | None = None, produccion: bool | N
         return None
     if u.scheme != "https":
         raise FuenteInvalida("url", "un sitio que no es local debe usar https")
-    if host not in _hosts_permitidos(env):
-        raise FuenteInvalida("url", f"el dominio {host} no está autorizado: incorpórelo en «Estado de Cauce → Dominios autorizados» "
-                                   f"con su autorización escrita (o en {VARIABLE_HOSTS}, al instalar)")
-    a = autorizacion
-    if not isinstance(a, dict):
-        from ..autorrelleno import puesto_seguro as ps      # E15: la autorización registrada con el dominio
-        a = ps.autorizacion_de(dict(env if env is not None else os.environ), host)
-    if not isinstance(a, dict):
-        raise FuenteInvalida("autorizacion", "observar un sitio que no es local exige una autorización escrita")
-    ref = _texto(a.get("ref"), "autorizacion.ref", 64)
-    if not _HEX64.match(str(a.get("documento_sha256", ""))):
-        raise FuenteInvalida("autorizacion.documento_sha256", "huella SHA-256 del documento de autorización")
-    try:
-        hasta = date.fromisoformat(str(a.get("vigente_hasta")))
-    except ValueError as e:
-        raise FuenteInvalida("autorizacion.vigente_hasta", "fecha AAAA-MM-DD") from e
-    if hasta < (hoy or date.today()):
-        raise FuenteInvalida("autorizacion.vigente_hasta", "la autorización está vencida")
-    return {"ref": ref, "documento_sha256": a["documento_sha256"], "vigente_hasta": hasta.isoformat(), "host": host}
+    if host in _hosts_permitidos(env):
+        return {"host": host, "registrado": True}
+    if solo_lectura:
+        if not _robots_permite(url):
+            raise FuenteInvalida("url", f"{host} no admite lectura automática de esa página (robots.txt): no se analiza")
+        return {"host": host, "registrado": False, "solo_lectura": True}
+    raise FuenteInvalida("url", f"el dominio {host} no está registrado: regístrelo en «Estado de Cauce → Dominios "
+                                f"autorizados» (o en {VARIABLE_HOSTS}, al instalar) para observarlo u operar con él")
 
 
-def validar(d: dict, hoy: date | None = None, produccion: bool | None = None, env=None) -> dict:
+def validar(d: dict, hoy: date | None = None, produccion: bool | None = None, env=None, solo_lectura: bool = False) -> dict:
     nombre = d.get("nombre")
     if not isinstance(nombre, str) or not _NOMBRE.match(nombre):
         raise FuenteInvalida("nombre", "minúsculas, números, - y _ (2 a 41)")
@@ -222,7 +242,7 @@ def validar(d: dict, hoy: date | None = None, produccion: bool | None = None, en
     if not isinstance(iv, int) or not 250 <= iv <= 60_000:
         raise FuenteInvalida("intervalo_visual_ms", "entre 250 y 60000")
     perfil = validar_perfil(d.get("perfil"), suc)
-    aut = validar_url(d.get("url"), d.get("autorizacion"), hoy, produccion, env)
+    aut = validar_url(d.get("url"), d.get("autorizacion"), hoy, produccion, env, solo_lectura=solo_lectura)
     return {"nombre": nombre, "url": d["url"], "tramite": tramite, "sucursal": suc, "estrategia": estrategia,
             "intervalo_visual_ms": iv, "perfil": perfil, "autorizacion": aut}
 
@@ -274,7 +294,7 @@ def listar(db) -> list[dict]:
 def probar(d: dict, timeout_s: float = 40.0) -> dict:
     """Abre la página UNA vez, aplica el perfil y devuelve lo que reconocería (días por sucursal, no reconocidos,
     controles detectados). No registra nada ni lanza coincidencias: sirve para que una persona valide el perfil."""
-    v = validar(d)
+    v = validar(d, solo_lectura=True)          # vista previa: una lectura, sin guardar (página pública que lo admita)
     if shutil.which("node") is None:
         raise RuntimeError("Node.js no está disponible: el observador necesita Node + Playwright")
     cfg = {"url": v["url"], "perfil": v["perfil"], "sucursal": v["sucursal"], "estrategia": "dom", "una_vez": True}
@@ -299,9 +319,9 @@ def probar(d: dict, timeout_s: float = 40.0) -> dict:
 # ---------------------------------------------------------------- E15 · asistente: análisis de estructura (solo lectura)
 def analizar(url: str, autorizacion=None, timeout_s: float = 45.0) -> dict:
     """Abre la página UNA vez, en solo lectura y con las mismas reglas de acceso que observarla (sitios locales solo en
-    laboratorio; los demás, https + host permitido + autorización escrita vigente), y propone dónde están las fechas, el
+    laboratorio; los demás, https y un sitio que admita la lectura automática), y propone dónde están las fechas, el
     estado, los lugares, la hora y la ubicación. Ante un control de acceso se detiene. No guarda nada."""
-    validar_url(url, autorizacion)
+    validar_url(url, autorizacion, solo_lectura=True)
     if shutil.which("node") is None:
         raise RuntimeError("Node.js no está disponible: el analizador necesita Node + Playwright")
     cfg = {"url": url, "analizar": True, "una_vez": True, "estrategia": "dom"}

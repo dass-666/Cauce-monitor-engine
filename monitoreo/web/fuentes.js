@@ -64,8 +64,7 @@ function fwCuerpo(f) {
   if (v("sesion_perdida")) perfil.sesion_perdida = v("sesion_perdida");
   const cuerpo = { nombre: v("nombre"), url: v("url"), tramite: v("tramite"), sucursal: v("sucursal") || null,
     estrategia: v("estrategia"), perfil };
-  if (v("aut_ref") || v("aut_sha") || v("aut_hasta")) {
-    cuerpo.autorizacion = { ref: v("aut_ref"), documento_sha256: v("aut_sha").toLowerCase(), vigente_hasta: v("aut_hasta") };
+  if (false) {
   }
   return cuerpo;
 }
@@ -181,15 +180,7 @@ function fwFormulario(inicial, lista) {
     h("label", { class: "full" }, "Ignorar (relojes, anuncios, animaciones): un selector por línea", ta("ignorar", (p.ignorar || []).join("\n"), ".reloj")),
     h("label", {}, "Un cambio debe mantenerse (ms)", h("input", { name: "estabilidad_ms", type: "number", min: 0, max: 60000, step: 100, value: p.estabilidad_ms == null ? 800 : p.estabilidad_ms })),
     h("label", {}, "Señal de sesión caducada (selector, opcional)", h("input", { name: "sesion_perdida", value: p.sesion_perdida || "", placeholder: "#sesion-expirada" })),
-    h("details", { class: "full", id: "fw-autorizacion", open: aut.ref ? true : null },
-      h("summary", {}, "Sitio que no es de este equipo: autorización escrita"),
-      h("p", { class: "muted" }, "Para observar un sitio externo hacen falta las tres cosas: https, que quien instaló Cauce haya permitido ese sitio ",
-        "y la autorización escrita vigente del responsable del sitio. Sin ellas, Cauce no lo abre."),
-      h("div", { class: "form" },
-        h("label", {}, "Referencia del documento", h("input", { name: "aut_ref", value: aut.ref || "", maxlength: 64 })),
-        h("label", {}, "Documento (calcula la huella)", archivo),
-        h("label", {}, "Huella SHA-256", sha),
-        h("label", {}, "Vigente hasta", h("input", { name: "aut_hasta", type: "date", value: aut.vigente_hasta || "" })))));
+    h("p", { class: "muted full", id: "fw-autorizacion" }, "Sitio que no es de este equipo: registre su dominio en «Estado de Cauce → Dominios autorizados»."));
   // al volver a la pantalla (o al copiar una fuente) el formulario conserva el borrador
   setTimeout(actualizarGuardar, 0);
   return card(inicial && inicial.nombre ? `Página: ${inicial.nombre}` : "Nueva página a observar",

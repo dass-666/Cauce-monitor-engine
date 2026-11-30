@@ -95,43 +95,29 @@ function cauceConexiones(r) {
       h("a", { href: "#red" }, "pantalla Red"), "."));
 }
 
-// E15: incorporar un dominio EXPRESAMENTE autorizado sin terminal. El documento de autorización no se sube: el navegador
-// calcula aquí su huella SHA-256 y solo viajan la referencia, la huella y la fecha. Vale al abrir el puesto la próxima vez.
+// E15: registrar un dominio para observación y operación (un paso; sin documentos dentro del programa). Analizar una
+// página pública de solo lectura no lo necesita. Vale desde la próxima apertura del puesto Forms.
 async function cauceDominios() {
   let d;
   try { d = await api("/api/forms-puesto/dominios"); } catch (_) { return null; }
   const errs = h("div", { class: "error", role: "alert", id: "dominio-error" });
-  const f = (n, attrs) => h("input", { name: n, ...attrs });
-  const dom = f("dominio", { placeholder: "citas.ejemplo.gob", maxlength: 253, autocomplete: "off" });
-  const ref = f("ref", { placeholder: "Oficio o convenio n.º…", maxlength: 64 });
-  const hasta = f("vigente_hasta", { type: "date" });
-  const doc = f("documento", { type: "file" });
-  const huella = h("span", { class: "mono muted", id: "dominio-huella" }, "");
-  let sha = "";
-  doc.addEventListener("change", async () => {
-    sha = ""; huella.textContent = "";
-    const archivo = doc.files && doc.files[0];
-    if (!archivo) return;
-    const b = await crypto.subtle.digest("SHA-256", await archivo.arrayBuffer());
-    sha = [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
-    huella.textContent = "huella " + sha.slice(0, 16) + "…";
-  });
-  const btn = h("button", { class: "btn primary", id: "btn-dominio" }, "Autorizar dominio");
+  const dom = h("input", { name: "dominio", placeholder: "citas.ejemplo.gob", maxlength: 260, autocomplete: "off" });
+  const btn = h("button", { class: "btn primary", id: "btn-dominio" }, "Registrar dominio");
   btn.addEventListener("click", async () => {
     errs.textContent = "";
     try {
-      await api("/api/forms-puesto/dominios", { method: "POST", body: { dominio: dom.value.trim(), ref: ref.value.trim(), documento_sha256: sha, vigente_hasta: hasta.value } });
-      toast("Dominio autorizado: vale desde la próxima apertura del puesto Forms", 6000); S.dirty = false; refresh(true);
+      await api("/api/forms-puesto/dominios", { method: "POST", body: { dominio: dom.value.trim() } });
+      toast("Dominio registrado: vale desde la próxima apertura del puesto Forms", 6000); S.dirty = false; refresh(true);
     } catch (e) { errs.textContent = e.message; }
   });
-  const lista = d.dominios.length ? table([{ t: "Dominio", f: (x) => h("b", {}, x.dominio) }, { t: "Autorización", f: (x) => x.ref || "—" },
-    { t: "Vigente hasta", f: (x) => h("span", { class: "badge " + (x.vigente ? "b-ok" : "b-bad") }, x.vigente_hasta || "—") },
+  const lista = d.dominios.length ? table([{ t: "Dominio", f: (x) => h("b", {}, x.dominio) },
+    { t: "Registrado", f: (x) => x.por ? `${x.por} · ${fmtTime(x.en)}` : "al instalar" },
     { t: "", f: (x) => h("button", { class: "btn small", onclick: async () => { try { await api(`/api/forms-puesto/dominios/${encodeURIComponent(x.dominio)}`, { method: "DELETE" }); refresh(true); } catch (e) { errs.textContent = e.message; } } }, "Retirar") }], d.dominios)
-    : h("p", { class: "muted", id: "sin-dominios" }, "Ningún dominio externo autorizado: Forms y el observador solo trabajan con páginas de este equipo.");
+    : h("p", { class: "muted", id: "sin-dominios" }, "Ningún dominio externo registrado: Forms y el observador solo trabajan con páginas de este equipo.");
   return card("Dominios autorizados", h("div", { id: "dominios" },
-    h("p", { class: "muted" }, "Solo con autorización escrita del responsable del sitio. Se aplica al proxy del puesto aislado, a Forms y a las páginas observadas. El documento no sale de este equipo: se guarda su huella."),
-    lista, h("div", { class: "form" }, field("Dominio", dom), field("Referencia de la autorización", ref), field("Vigente hasta", hasta),
-      field("Documento de autorización (se calcula su huella)", doc), huella, btn), errs));
+    h("p", { class: "muted" }, "Para observar u operar con un sitio que no es de este equipo. Analizar una página pública de solo lectura no lo necesita. " +
+      "Se aplica al proxy del puesto aislado, a Forms y a las páginas observadas; CAPTCHA, inicio de sesión y los límites del sitio siguen deteniendo."),
+    lista, h("div", { class: "form" }, field("Dominio", dom), btn), errs));
 }
 
 // E15: los tipos de conexión que el equipo puede usar y aún no aparecen (para saber qué conectar)

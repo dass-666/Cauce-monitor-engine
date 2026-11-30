@@ -55,10 +55,7 @@ def enviar(eid: int, body: EnviarIn, request: Request, user: CurrentUser = Depen
 
 class DominioIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    dominio: str = Field(min_length=4, max_length=253)
-    ref: str = Field(min_length=3, max_length=64)
-    documento_sha256: str = Field(min_length=64, max_length=64)
-    vigente_hasta: str = Field(min_length=10, max_length=10)
+    dominio: str = Field(min_length=4, max_length=260)
 
 
 def _admin_lab(user):
@@ -85,11 +82,11 @@ def autorizar_dominio(body: DominioIn, request: Request, user: CurrentUser = Dep
     from ..autorrelleno import puesto_seguro as ps
     _admin_lab(user)
     try:
-        r = ps.autorizar_dominio(dict(os.environ), body.dominio, body.ref, body.documento_sha256, body.vigente_hasta, user.username)
+        r = ps.autorizar_dominio(dict(os.environ), body.dominio, user.username)
     except ps.DominioInvalido as e:
         raise HTTPException(422, str(e)) from e
     with db.session() as s:
-        security.audit(s, user.username, "dominio_autorizado", r["dominio"], {"ref": r["ref"], "vigente_hasta": r["vigente_hasta"]},
+        security.audit(s, user.username, "dominio_autorizado", r["dominio"], {},
                        ip=request.client.host if request.client else "")
     return r
 
