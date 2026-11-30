@@ -76,14 +76,20 @@ function cauceConexiones(r) {
   if (!r || !r.interfaces) return h("p", { class: "muted" }, "Sin datos de Network Engine.");
   if (!r.interfaces.length) return h("p", { class: "muted" }, r.network_engine === "disponible" ? "Network Engine aún no informa interfaces." : "Network Engine no está disponible.");
   const salud = { SANA: "b-ok", DEGRADADA: "b-warn", "CAÍDA": "b-bad", "SIN MEDIR": "", "SIN VERIFICAR": "b-warn", "RECUPERÁNDOSE": "b-info" };
-  return h("div", { id: "cauce-conexiones" },
-    h("div", { class: "conexiones" }, r.interfaces.map((i) => h("div", { class: "conexion " + (i.disponible ? "on" : "off"), "data-interfaz": i.nombre },
-      h("div", { class: "conexion-cab" }, h("span", { class: "dot " + (i.disponible ? "on" : "off") }), h("b", {}, i.nombre)),
+  const sim = r.origen_datos === "SIMULADO", real = r.origen_datos === "MEDIDO";
+  return h("div", { id: "cauce-conexiones", "data-origen": r.origen_datos || "" },
+    h("div", { class: "aviso-origen " + (real ? "real" : "sim") },
+      h("span", { class: "badge " + (real ? "b-ok" : "b-warn") }, real ? "MEDICIONES REALES" : sim ? "SIMULACIÓN" : "ORIGEN SIN INDICAR"), " ",
+      real ? "Network Engine mide las interfaces de este equipo ahora mismo (sondeos TCP al destino autorizado)."
+        : "Estos enlaces son del simulador de laboratorio: no son conexiones de este equipo. Para medir las reales: panel «Cauce E14» → «Iniciar (mediciones reales)»."),
+    h("div", { class: "conexiones" }, r.interfaces.map((i) => h("div", { class: "conexion " + (i.disponible ? "on" : "off") + (real ? " origen-real" : " origen-sim"), "data-interfaz": i.nombre },
+      h("div", { class: "conexion-cab" }, h("span", { class: "dot " + (i.disponible ? "on" : "off") }), h("b", {}, i.nombre),
+        h("span", { class: "badge " + (real ? "b-ok" : "b-warn") }, real ? "real" : "simulada")),
       h("div", {}, h("span", { class: "badge " + (salud[i.salud] || "") }, i.salud || "—"), " ", i.veredicto || ""),
       h("div", { class: "muted" }, (i.latencia_ms === null || i.latencia_ms === undefined ? "latencia —" : `latencia ${num(i.latencia_ms, 0)} ms`) +
         (i.disponibilidad_pct === null || i.disponibilidad_pct === undefined ? "" : ` · ${num(i.disponibilidad_pct, 1)} % disponible`)),
       h("div", { class: "muted" }, i.medida_hace_s === null || i.medida_hace_s === undefined ? "" : `medida hace ${num(i.medida_hace_s, 0)} s`)))),
-    h("p", { class: "muted" }, (r.origen_datos === "SIMULADO" ? "Datos SIMULADOS de laboratorio. " : "") + "Se actualiza sola. Diagnóstico completo, pérdidas y recuperaciones: ",
+    h("p", { class: "muted" }, "Se actualiza sola cada 4 s. Diagnóstico completo, pérdidas y recuperaciones: ",
       h("a", { href: "#red" }, "pantalla Red"), "."));
 }
 
@@ -107,8 +113,9 @@ async function viewCauce() {
         exp.por_estado ? Object.entries(exp.por_estado).map(([k, v]) => `${v} ${k}`).join(" · ") : "")),
     h("div", { class: "section" }, card("Conexiones", cauceConexiones(redDet))),
     h("div", { class: "section" }, card("Expedientes en Forms",
-      h("p", {}, "Para preparar varios expedientes seguidos desde una sola pantalla: ", h("a", { href: "#cola", id: "cauce-ir-cola" }, h("b", {}, "Cola de Forms")),
-        ". Para fuentes de disponibilidad autorizadas: ", h("a", { href: "#fuentes-web" }, "Páginas observadas"), "."))),
+      h("p", {}, "Varios expedientes seguidos desde una sola pantalla: ", h("a", { href: "#cola", id: "cauce-ir-cola" }, h("b", {}, "Cola de Forms")), "."),
+      h("p", {}, "Perfil nuevo de formulario: «Abrir Forms» → ", h("b", {}, "Asistente: nuevo perfil"), " (dirección → analizar → asignar datos → aprobar)."),
+      h("p", {}, "Fuentes de disponibilidad autorizadas (estado, frecuencia y última actualización): ", h("a", { href: "#fuentes-web" }, "Páginas observadas"), "."))),
     h("div", { class: "section" }, card("Operaciones inciertas",
       h("p", {}, "Una operación incierta nunca se repite sola ni se convierte en una nueva: la resuelve una persona."),
       table([{ t: "Dónde", f: (r) => h("b", {}, r[0]) }, { t: "Cuántas", num: true, f: (r) => typeof r[1] === "number" ? num(r[1]) : r[1] }, { t: "Cómo se resuelve", f: (r) => r[2] }], [

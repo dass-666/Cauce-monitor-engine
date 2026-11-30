@@ -314,7 +314,7 @@ def _resultado(ref: str, codigo: str) -> dict:
 
 
 # ------------------------------------------------------------------------------------------- E15: cola de expedientes
-MAX_COLA = 60
+MAX_COLA = 300
 
 
 def cola(db, user, ids: list[int]) -> dict:

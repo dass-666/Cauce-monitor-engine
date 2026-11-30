@@ -223,6 +223,14 @@ async function viewFuentesWeb() {
     { t: "Página", f: (f) => h("span", { class: "mono" }, (() => { try { const u = new URL(f.url); return u.host + u.pathname; } catch (_) { return f.url; } })()) },
     { t: "Trámite", f: (f) => TRAMITES[f.tramite] || f.tramite },
     { t: "Estado", f: (f) => fwEstado(f) },
+    { t: "Frecuencia", f: (f) => f.estrategia === "visual" || f.estrategia === "ambas"
+      ? `cambios en la página + captura cada ${num((f.intervalo_visual_ms || 0) / 1000, 1)} s` : "al cambiar la página (continuo)" },
+    { t: "Última actualización", f: (f) => {
+      const o = f.observador || {};
+      if (o.ultimo_latido) { const s = Math.max(0, Math.round((Date.now() - o.ultimo_latido) / 1000));
+        return h("span", { class: s > 60 ? "badge b-warn" : "" }, s < 90 ? `hace ${s} s` : `hace ${Math.round(s / 60)} min`); }
+      return h("span", { class: "muted" }, f.activo ? "sin lectura todavía" : "—"); } },
+    { t: "Lecturas", num: true, f: (f) => num(((f.observador || {}).eventos) || 0) },
     { t: "", f: (f) => h("span", {},
       h("button", { class: "btn ghost small", "data-copiar": f.nombre, onclick: (ev) => {
         ev.stopPropagation();
@@ -237,7 +245,9 @@ async function viewFuentesWeb() {
   return h("div", { id: "fuentes-web", "data-fuentes": fuentes.length },
     h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Páginas observadas"),
       h("div", { class: "muted" }, "Cauce mira estas páginas y avisa al plan del día cuando aparece un día disponible. ",
-        "Se configuran sin programar; un cambio solo cuenta si se reconoce con el perfil y se mantiene."))),
+        "Se configuran sin programar; un cambio solo cuenta si se reconoce con el perfil y se mantiene."),
+      h("div", { class: "chips", id: "fw-pasos" }, ["1 · Dirección autorizada y trámite", "2 · Probar: ver qué reconoce", "3 · Guardar: empieza a mirar"]
+        .map((x) => h("span", { class: "chip" }, x))))),
     card("Configuradas", lista, h("div", { class: "actions" },
       h("button", { class: "btn ghost small", onclick: () => refresh(true) }, "Actualizar estado")), errs),
     h("div", { class: "section" }, fwFormulario(S.fuentes.borrador, fuentes)));

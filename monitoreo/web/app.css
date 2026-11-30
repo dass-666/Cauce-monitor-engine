@@ -263,3 +263,17 @@ body.is-offline .view .kpi .value::after { content: " ·"; color: var(--bad); }
 .conexion-cab { display: flex; align-items: center; gap: 8px; }
 .cola-barra { grid-template-columns: minmax(200px, 2fr) auto auto auto; }
 @media (max-width: 760px) { .cola-barra { grid-template-columns: 1fr; } }
+.cola-filtros { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 10px; }
+.cola-filtros input[type=search] { min-width: 220px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { border: 1px solid var(--border); background: var(--panel-2); color: var(--text); border-radius: 999px; padding: 4px 12px;
+  font-size: 12px; cursor: pointer; }
+.chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.cola-progreso { display: grid; gap: 6px; margin-top: 12px; }
+.cola-barra-progreso { display: flex; height: 10px; border-radius: 999px; overflow: hidden; background: var(--border); }
+.cola-barra-progreso .p-ok { background: var(--ok); } .cola-barra-progreso .p-info { background: var(--info); }
+.cola-barra-progreso .p-warn { background: var(--warn); }
+.cola-paginas { justify-content: space-between; align-items: center; margin-top: 8px; }
+.origen-real { border-left: 4px solid var(--ok); } .origen-sim { border-left: 4px solid var(--warn); }
+.aviso-origen { padding: 8px 12px; border-radius: var(--radius); margin-bottom: 10px; }
+.aviso-origen.sim { background: var(--warn-soft); } .aviso-origen.real { background: var(--ok-soft); }
