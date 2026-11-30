@@ -201,6 +201,23 @@ def fuentes_web(request: Request, user: CurrentUser = Depends(require_admin), db
     return {"fuentes": [{**f, "observador": vivos.get("web-" + f["nombre"])} for f in fw.listar(db)]}
 
 
+class AnalizarFuenteIn(BaseModel):
+    url: str = Field(min_length=8, max_length=300)
+    autorizacion: dict | None = None
+
+
+@router.post("/fuentes-web/analizar")
+def analizar_fuente_web(body: AnalizarFuenteIn, user: CurrentUser = Depends(require_admin)):
+    """E15 · Asistente: analiza la estructura de la página (una lectura, sin guardar) y propone el perfil."""
+    from ..planificador import fuentes_web as fw
+    try:
+        return fw.analizar(body.url, body.autorizacion)
+    except fw.FuenteInvalida as e:
+        _fuente_invalida(e)
+    except RuntimeError as e:
+        raise HTTPException(503, str(e)[:200])
+
+
 @router.post("/fuentes-web/probar")
 def probar_fuente_web(body: FuenteWebIn, user: CurrentUser = Depends(require_admin)):
     """Vista previa: abre la página UNA vez con el perfil y muestra lo que reconocería. No guarda ni asigna nada."""

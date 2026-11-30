@@ -24,7 +24,7 @@ const path = require("path");
 const readline = require("readline");
 
 const cfg = JSON.parse(fs.readFileSync(process.argv[2], "utf-8"));
-const P = cfg.perfil;
+const P = cfg.perfil || { zona: "body", elemento: "*", fecha: {} };
 const estrategia = cfg.estrategia || "dom";
 const usaVisual = estrategia !== "dom";
 const intervaloVisual = Math.max(250, cfg.intervalo_visual_ms || 1000);
@@ -171,6 +171,128 @@ async function capturaZona(pref) {
   return { buf, sha: sha(buf), ruta };
 }
 
+// ------------------------------------------------------------------ E15 · análisis de estructura (solo lectura)
+// Con "analizar": abre la página UNA vez (mismas reglas: solo GET, ante un control de acceso se detiene), espera a que
+// aparezcan fechas y PROPONE un perfil: la zona, el elemento que se repite y, dentro de él, dónde están la fecha, el
+// estado, los lugares, la hora y la ubicación, con los valores distintos que se leyeron para que una persona los
+// clasifique. No escribe selectores a mano nadie: se calculan aquí. Si hay dos estructuras igual de plausibles, lo dice.
+function analizarEnPagina() {
+  const norm = (s) => (s == null ? "" : String(s)).replace(/\s+/g, " ").trim();
+  const FECHAS = [["DD/MM/AAAA", /(\d{1,2}\/\d{1,2}\/\d{4})/], ["ISO", /(\d{4}-\d{2}-\d{2})/], ["DD-MM-AAAA", /(\d{1,2}-\d{1,2}-\d{4})/],
+    ["AAAA/MM/DD", /(\d{4}\/\d{1,2}\/\d{1,2})/]];
+  const esc = (s) => (window.CSS && CSS.escape ? CSS.escape(s) : s.replace(/[^a-zA-Z0-9_-]/g, "\\$&"));
+  const firma = (el) => el.tagName.toLowerCase() + [...el.classList].sort().map((c) => "." + c).join("");
+  const selElem = (el) => {
+    if (el.classList.length) return "." + esc(el.classList[0]);
+    const d = [...el.attributes].find((a) => a.name.startsWith("data-"));
+    return d ? `[${d.name}]` : el.tagName.toLowerCase();
+  };
+  const selZona = (el) => {
+    if (el.id) return "#" + esc(el.id);
+    for (const a of el.attributes) if (a.name.startsWith("data-")) {
+      const s = `[${a.name}${a.value ? `="${a.value.replace(/"/g, '\\"')}"` : ""}]`;
+      if (document.querySelectorAll(s).length === 1) return s;
+    }
+    if (el.classList.length && document.querySelectorAll("." + esc(el.classList[0])).length === 1) return "." + esc(el.classList[0]);
+    return null;
+  };
+  // 1. dónde hay fechas: en el texto propio de un elemento o en un atributo
+  const hallazgos = [];
+  for (const el of document.body.querySelectorAll("*")) {
+    if (["SCRIPT", "STYLE", "NOSCRIPT"].includes(el.tagName)) continue;
+    const propio = norm([...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(" "));
+    for (const [fmt, re] of FECHAS) {
+      if (propio && re.test(propio) && !el.querySelector("*:not(br)") ) { hallazgos.push({ el, fmt, re, atributo: null }); break; }
+    }
+    for (const a of el.attributes) {
+      if (a.name.startsWith("data-") && /^\d{4}-\d{2}-\d{2}$/.test(a.value)) { hallazgos.push({ el, fmt: "ISO", re: FECHAS[1][1], atributo: a.name }); break; }
+    }
+  }
+  // 2. el elemento que se repite: el antepasado cuyos hermanos comparten firma
+  const grupos = new Map();
+  for (const hz of hallazgos) {
+    let it = hz.el;
+    while (it && it.parentElement && it.parentElement !== document.body) {
+      const p = it.parentElement, f = firma(it);
+      const iguales = [...p.children].filter((c) => firma(c) === f).length;
+      if (iguales >= 2) break;
+      it = p;
+    }
+    if (!it || !it.parentElement || it.parentElement === document.body) continue;
+    // la zona: el antepasado más cercano con selector único
+    let z = it.parentElement, zs = null;
+    while (z && z !== document.body && !(zs = selZona(z))) z = z.parentElement;
+    if (!zs) continue;
+    const k = zs + " » " + selElem(it);
+    const g = grupos.get(k) || { zona: zs, elemento: selElem(it), items: new Set(), fechas: [] };
+    g.items.add(it); g.fechas.push(hz); grupos.set(k, g);
+  }
+  const cand = [...grupos.values()].filter((g) => g.items.size >= 2).sort((a, b) => b.items.size - a.items.size);
+  const propuesta = (g) => {
+    const items = [...g.items], hz = g.fechas[0], it0 = items[0];
+    const relativo = (el, item) => el === item ? null : selElem(el);
+    const perfil = { zona: g.zona, elemento: g.elemento, estabilidad_ms: 800 };
+    perfil.fecha = hz.atributo ? { atributo: hz.atributo, formato: "ISO" }
+      : { selector: relativo(hz.el, it0.contains(hz.el) ? it0 : hz.el), patron: hz.re.source, formato: hz.fmt };
+    if (!perfil.fecha.selector) delete perfil.fecha.selector;
+    const usados = new Set([perfil.fecha.selector]);
+    // hijos con su texto en cada elemento, agrupados por selector relativo
+    const campos = new Map();
+    for (const it of items) for (const ch of it.querySelectorAll("*")) {
+      if (ch.querySelector("*:not(br)")) continue;
+      const s = selElem(ch); const t = norm(ch.textContent);
+      if (!t || usados.has(s)) continue;
+      const c = campos.get(s) || { selector: s, valores: [] }; c.valores.push(t); campos.set(s, c);
+    }
+    // atributos data-* (estado o lugares en atributos)
+    const attrs = {};
+    for (const it of items) for (const a of it.attributes) if (a.name.startsWith("data-") && a.name !== perfil.fecha.atributo) (attrs[a.name] = attrs[a.name] || []).push(a.value);
+    const VOC_SI = /disponible|libre|abierto|hay lugar|available|open/i, VOC_NO = /agotad|sin lugar|lleno|cerrad|no disponible|no habilitad|deshabilitad|full|closed/i;
+    const distintos = (v) => [...new Set(v)];
+    let estado = null, libres = null, hora = null, ubic = null;
+    for (const c of campos.values()) {
+      const d = distintos(c.valores);
+      if (!hora && c.valores.every((v) => /\b\d{1,2}:\d{2}\b/.test(v))) { hora = { selector: c.selector, patron: "(\\d{1,2}:\\d{2})" }; continue; }
+      if (!libres && c.valores.every((v) => /\b\d+\b/.test(v)) && !d.some((v) => VOC_SI.test(v) && !/\d/.test(v))) { libres = { selector: c.selector, patron: "(\\d+)" }; continue; }
+      if (!estado && d.length <= 8 && d.some((v) => VOC_SI.test(v) || VOC_NO.test(v))) { estado = { selector: c.selector, valores: d }; continue; }
+      if (!ubic && d.length <= 30 && !d.some((v) => /\d{1,2}[\/:-]\d/.test(v))) ubic = { selector: c.selector, valores: d };
+    }
+    for (const [n, v] of Object.entries(attrs)) {
+      const d = distintos(v);
+      if (!estado && d.length <= 8 && d.some((x) => VOC_SI.test(x) || VOC_NO.test(x))) estado = { atributo: n, valores: d };
+      else if (!libres && v.every((x) => /^\d+$/.test(x))) libres = { atributo: n };
+    }
+    const clas = (v) => VOC_NO.test(v) ? "no_disponible" : VOC_SI.test(v) ? "disponible" : "";
+    return { zona: g.zona, elemento: g.elemento, elementos: items.length, perfil,
+      fecha: { ...perfil.fecha, ejemplos: g.fechas.slice(0, 3).map((x) => norm(x.atributo ? x.el.getAttribute(x.atributo) : x.el.textContent).slice(0, 60)) },
+      estado: estado ? { ...estado, valores: estado.valores.map((v) => ({ texto: v.slice(0, 60), propuesta: clas(v) })) } : null,
+      libres, hora, ubicacion: ubic ? { selector: ubic.selector, valores: ubic.valores.slice(0, 30).map((v) => v.slice(0, 80)) } : null,
+      // todo lo que hay dentro del elemento, para que la persona corrija una asignación eligiendo (sin escribir selectores)
+      campos: [...[...campos.values()].map((c) => ({ selector: c.selector, ejemplos: distintos(c.valores).slice(0, 4).map((v) => v.slice(0, 50)),
+        distintos: distintos(c.valores).length })),
+        ...Object.entries(attrs).map(([n, v]) => ({ atributo: n, ejemplos: distintos(v).slice(0, 4).map((x) => x.slice(0, 50)), distintos: distintos(v).length }))],
+      ejemplo_html: it0.outerHTML.slice(0, 400) };
+  };
+  const out = cand.slice(0, 3).map(propuesta);
+  const ambiguo = cand.length >= 2 && cand[1].items.size >= cand[0].items.size * 0.8;
+  return { candidatos: out, ambiguo, fechas_vistas: hallazgos.length };
+}
+
+async function analizarPagina() {
+  const r = await page.goto(cfg.url, { waitUntil: "load", timeout: 20000 });
+  if (r && [401, 403, 429].includes(r.status())) { bloquear(`la página respondió HTTP ${r.status()}`); return; }
+  let c = await controlPresente();
+  if (c) { bloquear(`la página pide un control de acceso (${c})`); return; }
+  // el contenido puede cargarse por JavaScript: se espera (máx. 10 s) a que aparezca alguna fecha
+  await page.waitForFunction(() => /\d{1,2}\/\d{1,2}\/\d{4}|\d{4}-\d{2}-\d{2}/.test(document.body.innerText)
+    || !!document.querySelector("[data-dia],[data-fecha]"), null, { timeout: 10000 }).catch(() => {});
+  await new Promise((r2) => setTimeout(r2, 800));
+  c = await controlPresente();
+  if (c) { bloquear(`la página pide un control de acceso (${c})`); return; }
+  const a = await page.evaluate(analizarEnPagina);
+  emit({ tipo: "ANALISIS", ...a, ts_ms: Date.now() });
+}
+
 // ------------------------------------------------------------------ apertura y confirmación de cambios
 async function abrir() { return conPagina(abrirSinCandado); }
 
@@ -314,6 +436,10 @@ async function cicloSondeo() {     // respaldo: relectura periódica por si una 
     if (!pendiente) pendiente = { ts: m.ts };
     revisar("dom");
   });
+  if (cfg.analizar) {                 // E15: solo análisis de estructura, una vez, y termina
+    try { await analizarPagina(); } catch (e) { emit({ tipo: "ERROR", mensaje: String(e.message || e).slice(0, 200), ts_ms: Date.now() }); }
+    salir = true; await browser.close().catch(() => {}); emit({ tipo: "FIN", stats, ts_ms: Date.now() }); process.exit(0);
+  }
   try {
     await abrir();
   } catch (e) {

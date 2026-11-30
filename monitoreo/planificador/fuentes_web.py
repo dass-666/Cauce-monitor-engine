@@ -288,3 +288,36 @@ def probar(d: dict, timeout_s: float = 40.0) -> dict:
             "elementos": (ini or {}).get("elementos"), "no_reconocidos": (ini or {}).get("no_reconocidos", []),
             "muestras_no_reconocidas": (ini or {}).get("muestras", []), "encontrados": (ini or {}).get("encontrados"),
             "vista": vistas[-1] if vistas else None, "errores": errores[:3]}
+
+
+# ---------------------------------------------------------------- E15 · asistente: análisis de estructura (solo lectura)
+def analizar(url: str, autorizacion=None, timeout_s: float = 45.0) -> dict:
+    """Abre la página UNA vez, en solo lectura y con las mismas reglas de acceso que observarla (sitios locales solo en
+    laboratorio; los demás, https + host permitido + autorización escrita vigente), y propone dónde están las fechas, el
+    estado, los lugares, la hora y la ubicación. Ante un control de acceso se detiene. No guarda nada."""
+    validar_url(url, autorizacion)
+    if shutil.which("node") is None:
+        raise RuntimeError("Node.js no está disponible: el analizador necesita Node + Playwright")
+    cfg = {"url": url, "analizar": True, "una_vez": True, "estrategia": "dom"}
+    fd, ruta = tempfile.mkstemp(prefix="fuente-web-analisis-", suffix=".json")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(cfg, f)
+    try:
+        p = subprocess.run(["node", str(SCRIPT_WEB), ruta], cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=timeout_s, env=navegador.entorno())
+    finally:
+        os.unlink(ruta)
+    lineas = [json.loads(x[4:]) for x in p.stdout.splitlines() if x.startswith("OBS ")]
+    an = next((x for x in lineas if x.get("tipo") == "ANALISIS"), None)
+    bloq = next((x for x in lineas if x.get("tipo") == "VISTA" and x.get("estado") == "BLOQUEADO_CONTROL"), None)
+    errores = [x.get("mensaje") for x in lineas if x.get("tipo") == "ERROR"]
+    if bloq:
+        return {"estado": "BLOQUEADO", "motivo": bloq.get("detalle") or "la página pide un control de acceso", "candidatos": []}
+    if an is None:
+        return {"estado": "ERROR", "motivo": "; ".join(e for e in errores if e)[:300] or "no se pudo leer la página", "candidatos": []}
+    cands = an.get("candidatos") or []
+    if not cands:
+        return {"estado": "SIN_ESTRUCTURA", "motivo": "No se encontraron elementos repetidos con fechas: esta página no se "
+                "puede configurar con el asistente.", "candidatos": [], "fechas_vistas": an.get("fechas_vistas")}
+    return {"estado": "AMBIGUO" if an.get("ambiguo") else "PROPUESTA", "candidatos": cands,
+            "motivo": "Hay más de una estructura igual de plausible: elija cuál es la de los turnos." if an.get("ambiguo") else None}

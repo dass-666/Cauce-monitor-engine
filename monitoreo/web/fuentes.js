@@ -248,7 +248,9 @@ async function viewFuentesWeb() {
         "Se configuran sin programar; un cambio solo cuenta si se reconoce con el perfil y se mantiene."),
       h("div", { class: "chips", id: "fw-pasos" }, ["1 · Dirección autorizada y trámite", "2 · Probar: ver qué reconoce", "3 · Guardar: empieza a mirar"]
         .map((x) => h("span", { class: "chip" }, x))))),
+    h("div", { class: "section" }, fwAsistente()),
     card("Configuradas", lista, h("div", { class: "actions" },
       h("button", { class: "btn ghost small", onclick: () => refresh(true) }, "Actualizar estado")), errs),
-    h("div", { class: "section" }, fwFormulario(S.fuentes.borrador, fuentes)));
+    h("details", { class: "section", open: S.fuentes.borrador ? true : null }, h("summary", {}, "Editor avanzado (selectores a mano)"),
+      fwFormulario(S.fuentes.borrador, fuentes)));
 }
