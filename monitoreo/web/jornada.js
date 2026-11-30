@@ -69,6 +69,24 @@ function jornadaSiguienteCita(c, abiertas) {
   return h("div", { class: "jornada-siguiente", id: "jornada-siguiente" }, h("p", {}, h("b", {}, texto)), boton);
 }
 
+// E15: configuración guiada (cada paso lleva a su pantalla; nada nuevo que aprender)
+function jornadaGuia(st, j, lista) {
+  const perfiles = (st.perfiles || []).filter((p) => p.estado === "aprobado").length;
+  const fuentes = (j.fuentes || []).filter((f) => f.situacion !== "FALLO").length;
+  const pasos = [
+    [true, "Dominio autorizado (solo si el portal no es de este equipo)", "#cauce", "Estado de Cauce → Dominios autorizados"],
+    [perfiles > 0, `Formulario: perfil aprobado en Forms (${perfiles})`, "#cauce", "Estado de Cauce → Abrir Forms → ★ Asistente"],
+    [fuentes > 0, `Disponibilidad: fuente autorizada (${fuentes})`, "#fuentes-web", "Páginas observadas"],
+    [lista.length > 0, `Expedientes (${lista.length})`, "#importar", "Importar"],
+    [lista.some((e) => e.sucursal), "Sucursal y fechas de los expedientes", "#expedientes", "Expedientes → Sucursal y fechas"],
+    [j.estado === "EN_CURSO", "Iniciar la jornada", "#jornada", "botón «Iniciar jornada»"]];
+  const hechos = pasos.filter((x) => x[0]).length;
+  return h("details", { class: "card section", id: "jornada-guia", open: hechos < pasos.length ? true : null },
+    h("summary", {}, h("b", {}, "Configuración guiada"), ` · ${hechos} de ${pasos.length} listos`),
+    h("ol", {}, pasos.map(([ok, texto, ir, donde]) => h("li", {}, h("span", { class: "badge " + (ok ? "b-ok" : "") }, ok ? "listo" : "pendiente"), " ", texto,
+      " — ", h("a", { href: ir }, donde)))));
+}
+
 async function viewJornada() {
   const [j, d, redDet, lista, st, citas, vent] = await Promise.all([api("/api/jornada"), api("/api/cauce/resumen"), api("/api/red").catch(() => null),
     api("/api/expedientes?limit=500"), api("/api/forms-puesto"), api("/api/planificador/jornada").catch(() => null),
@@ -98,6 +116,7 @@ async function viewJornada() {
       h("div", { class: "muted" }, `${j.fecha} · laboratorio, datos ficticios · Forms en modalidad ${forms.modalidad || "supervisada"} (la automática sigue apagada)`)),
       jornadaControles(j)),
     jornadaConfirmarFin(j),
+    j.puede_controlar ? jornadaGuia(st, j, lista) : null,
     j.estado === "EN_PAUSA" ? h("p", { class: "aviso-origen sim", id: "jornada-aviso" }, "En pausa: la observación está detenida y no se prepara ningún formulario nuevo. Lo que ya está en Forms sigue esperando su confirmación.") :
       j.estado === "FINALIZADA" ? h("p", { class: "aviso-origen sim", id: "jornada-aviso" }, "Jornada finalizada: observación detenida y preparación cerrada hasta que se vuelva a iniciar.") : null,
     h("div", { class: "grid kpis" },

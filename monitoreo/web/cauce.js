@@ -89,9 +89,53 @@ function cauceConexiones(r) {
       h("div", { class: "muted" }, (i.latencia_ms === null || i.latencia_ms === undefined ? "latencia —" : `latencia ${num(i.latencia_ms, 0)} ms`) +
         (i.disponibilidad_pct === null || i.disponibilidad_pct === undefined ? "" : ` · ${num(i.disponibilidad_pct, 1)} % disponible`)),
       h("div", { class: "muted" }, i.medida_hace_s === null || i.medida_hace_s === undefined ? "" : `medida hace ${num(i.medida_hace_s, 0)} s`)))),
+    real ? h("p", { class: "muted", id: "conexiones-faltan" }, CAUCE_TIPOS.filter(([tp]) => !r.interfaces.some((i) => i.tipo === tp))
+      .map(([tp, como]) => `${tp}: no detectado (${como}; aparece solo en unos segundos)`).join(" · ")) : null,
     h("p", { class: "muted" }, "Se actualiza sola cada 4 s. Diagnóstico completo, pérdidas y recuperaciones: ",
       h("a", { href: "#red" }, "pantalla Red"), "."));
 }
+
+// E15: incorporar un dominio EXPRESAMENTE autorizado sin terminal. El documento de autorización no se sube: el navegador
+// calcula aquí su huella SHA-256 y solo viajan la referencia, la huella y la fecha. Vale al abrir el puesto la próxima vez.
+async function cauceDominios() {
+  let d;
+  try { d = await api("/api/forms-puesto/dominios"); } catch (_) { return null; }
+  const errs = h("div", { class: "error", role: "alert", id: "dominio-error" });
+  const f = (n, attrs) => h("input", { name: n, ...attrs });
+  const dom = f("dominio", { placeholder: "citas.ejemplo.gob", maxlength: 253, autocomplete: "off" });
+  const ref = f("ref", { placeholder: "Oficio o convenio n.º…", maxlength: 64 });
+  const hasta = f("vigente_hasta", { type: "date" });
+  const doc = f("documento", { type: "file" });
+  const huella = h("span", { class: "mono muted", id: "dominio-huella" }, "");
+  let sha = "";
+  doc.addEventListener("change", async () => {
+    sha = ""; huella.textContent = "";
+    const archivo = doc.files && doc.files[0];
+    if (!archivo) return;
+    const b = await crypto.subtle.digest("SHA-256", await archivo.arrayBuffer());
+    sha = [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+    huella.textContent = "huella " + sha.slice(0, 16) + "…";
+  });
+  const btn = h("button", { class: "btn primary", id: "btn-dominio" }, "Autorizar dominio");
+  btn.addEventListener("click", async () => {
+    errs.textContent = "";
+    try {
+      await api("/api/forms-puesto/dominios", { method: "POST", body: { dominio: dom.value.trim(), ref: ref.value.trim(), documento_sha256: sha, vigente_hasta: hasta.value } });
+      toast("Dominio autorizado: vale desde la próxima apertura del puesto Forms", 6000); S.dirty = false; refresh(true);
+    } catch (e) { errs.textContent = e.message; }
+  });
+  const lista = d.dominios.length ? table([{ t: "Dominio", f: (x) => h("b", {}, x.dominio) }, { t: "Autorización", f: (x) => x.ref || "—" },
+    { t: "Vigente hasta", f: (x) => h("span", { class: "badge " + (x.vigente ? "b-ok" : "b-bad") }, x.vigente_hasta || "—") },
+    { t: "", f: (x) => h("button", { class: "btn small", onclick: async () => { try { await api(`/api/forms-puesto/dominios/${encodeURIComponent(x.dominio)}`, { method: "DELETE" }); refresh(true); } catch (e) { errs.textContent = e.message; } } }, "Retirar") }], d.dominios)
+    : h("p", { class: "muted", id: "sin-dominios" }, "Ningún dominio externo autorizado: Forms y el observador solo trabajan con páginas de este equipo.");
+  return card("Dominios autorizados", h("div", { id: "dominios" },
+    h("p", { class: "muted" }, "Solo con autorización escrita del responsable del sitio. Se aplica al proxy del puesto aislado, a Forms y a las páginas observadas. El documento no sale de este equipo: se guarda su huella."),
+    lista, h("div", { class: "form" }, field("Dominio", dom), field("Referencia de la autorización", ref), field("Vigente hasta", hasta),
+      field("Documento de autorización (se calcula su huella)", doc), huella, btn), errs));
+}
+
+// E15: los tipos de conexión que el equipo puede usar y aún no aparecen (para saber qué conectar)
+const CAUCE_TIPOS = [["Cable (Ethernet)", "conecte el cable de red"], ["Wi-Fi", "active el Wi-Fi"], ["Teléfono (anclaje)", "conecte el teléfono por USB y active «Módem USB»"]];
 
 async function viewCauce() {
   const [d, redDet] = await Promise.all([api("/api/cauce/resumen"), api("/api/red").catch(() => null)]);
@@ -128,6 +172,7 @@ async function viewCauce() {
         : h("p", { class: "muted" }, "Forms no tiene perfiles todavía: se crean y aprueban en Forms."))
       : h("p", { class: "muted" }, forms.motivo || "Forms no está disponible."),
       cauceAbrirForms(forms, ais))),
+    isAdmin() ? h("div", { class: "section" }, await cauceDominios()) : null,
     h("div", { class: "section" }, card("Aislamiento del puesto Forms", ais.exigido === false && !(ais.firma || {}).configurada
       ? h("p", { class: "muted" }, "Este laboratorio no exige el puesto aislado: Forms corre con el mismo usuario que Monitor. Solo datos ficticios.")
       : caucePuesto(ais))),

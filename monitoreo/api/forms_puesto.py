@@ -53,6 +53,64 @@ def enviar(eid: int, body: EnviarIn, request: Request, user: CurrentUser = Depen
         raise HTTPException(e.status, {"codigo": e.codigo, "mensaje": e.mensaje}) from e
 
 
+class DominioIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    dominio: str = Field(min_length=4, max_length=253)
+    ref: str = Field(min_length=3, max_length=64)
+    documento_sha256: str = Field(min_length=64, max_length=64)
+    vigente_hasta: str = Field(min_length=10, max_length=10)
+
+
+def _admin_lab(user):
+    from .. import entorno
+    if not user.is_admin:
+        raise HTTPException(403, "Solo un administrador gestiona los dominios autorizados.")
+    if not entorno.lab_enabled():
+        raise HTTPException(403, "Solo en el laboratorio.")
+
+
+@router.get("/forms-puesto/dominios")
+def dominios(user: CurrentUser = Depends(current_user)):
+    """E15: dominios externos expresamente autorizados (proxy del puesto aislado, Forms y fuentes observadas)."""
+    import os
+    from ..autorrelleno import puesto_seguro as ps
+    _admin_lab(user)
+    return {"dominios": ps.autorizaciones(dict(os.environ))}
+
+
+@router.post("/forms-puesto/dominios", status_code=201)
+def autorizar_dominio(body: DominioIn, request: Request, user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
+    import os
+    from .. import security
+    from ..autorrelleno import puesto_seguro as ps
+    _admin_lab(user)
+    try:
+        r = ps.autorizar_dominio(dict(os.environ), body.dominio, body.ref, body.documento_sha256, body.vigente_hasta, user.username)
+    except ps.DominioInvalido as e:
+        raise HTTPException(422, str(e)) from e
+    with db.session() as s:
+        security.audit(s, user.username, "dominio_autorizado", r["dominio"], {"ref": r["ref"], "vigente_hasta": r["vigente_hasta"]},
+                       ip=request.client.host if request.client else "")
+    return r
+
+
+@router.delete("/forms-puesto/dominios/{dominio}")
+def retirar_dominio(dominio: str, request: Request, user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
+    import os
+    from .. import security
+    from ..autorrelleno import puesto_seguro as ps
+    _admin_lab(user)
+    try:
+        ok = ps.retirar_dominio(dict(os.environ), dominio)
+    except ps.DominioInvalido as e:
+        raise HTTPException(422, str(e)) from e
+    if not ok:
+        raise HTTPException(404, "Ese dominio no está autorizado.")
+    with db.session() as s:
+        security.audit(s, user.username, "dominio_retirado", dominio.lower(), {}, ip=request.client.host if request.client else "")
+    return {"retirado": dominio.lower()}
+
+
 @router.get("/forms-puesto/cola")
 def cola(ids: str = "", user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
     try:

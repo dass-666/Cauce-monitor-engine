@@ -498,8 +498,9 @@ function formsVerificar(e) {
     try { st = await api("/api/forms-puesto"); } catch (_) { box.remove(); return; }
     if (!st.disponible) { box.replaceChildren(h("p", { class: "muted" }, "Forms no está disponible: revise los campos a mano. ", st.motivo || "")); return; }
     const aprobados = (st.perfiles || []).filter((p) => p.estado === "aprobado");
-    const citas = aprobados.filter((p) => /\/cita(\b|$)/.test(p.url || ""));
-    if (!citas.length) { box.replaceChildren(h("p", { class: "muted" }, "No hay un perfil de Forms aprobado para el portal de citas: revise los campos a mano.")); return; }
+    // primero los perfiles del portal de citas; cualquier otro aprobado también vale (un portal autorizado nuevo)
+    const citas = [...aprobados.filter((p) => /\/cita(\b|$)/.test(p.url || "")), ...aprobados.filter((p) => !/\/cita(\b|$)/.test(p.url || ""))];
+    if (!citas.length) { box.replaceChildren(h("p", { class: "muted" }, "No hay un perfil de Forms aprobado: revise los campos a mano.")); return; }
     const sel = h("select", { id: "forms-verificar-perfil", "aria-label": "Perfil del portal de citas" }, citas.map((p) => h("option", { value: p.archivo }, p.nombre || p.archivo)));
     const out = h("div", { id: "forms-verificar-resultado", "aria-live": "polite" });
     const btn = h("button", { class: "btn", id: "btn-forms-verificar" }, "Comprobar con Forms");

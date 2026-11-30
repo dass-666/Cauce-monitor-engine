@@ -163,8 +163,10 @@ def validar_perfil(p, sucursal_fija: str | None) -> dict:
 
 
 def _hosts_permitidos(env=None) -> set[str]:
-    raw = (env if env is not None else os.environ).get(VARIABLE_HOSTS, "")
-    return {h.strip().lower() for h in raw.split(",") if _HOST.match(h.strip().lower())}
+    e = env if env is not None else os.environ
+    raw = e.get(VARIABLE_HOSTS, "")
+    from ..autorrelleno import puesto_seguro as ps          # E15: los dominios autorizados desde la interfaz (vigentes)
+    return {h.strip().lower() for h in raw.split(",") if _HOST.match(h.strip().lower())} | set(ps.dominios(dict(e)))
 
 
 def validar_url(url, autorizacion, hoy: date | None = None, produccion: bool | None = None, env=None) -> dict | None:
@@ -183,8 +185,11 @@ def validar_url(url, autorizacion, hoy: date | None = None, produccion: bool | N
     if u.scheme != "https":
         raise FuenteInvalida("url", "un sitio que no es local debe usar https")
     if host not in _hosts_permitidos(env):
-        raise FuenteInvalida("url", f"el host {host} no está en {VARIABLE_HOSTS} (lo escribe quien instala Cauce)")
+        raise FuenteInvalida("url", f"el dominio {host} no está autorizado: incorpórelo en «Estado de Cauce → Dominios autorizados» con su autorización escrita")
     a = autorizacion
+    if not isinstance(a, dict):
+        from ..autorrelleno import puesto_seguro as ps      # E15: la autorización registrada con el dominio
+        a = ps.autorizacion_de(dict(env if env is not None else os.environ), host)
     if not isinstance(a, dict):
         raise FuenteInvalida("autorizacion", "observar un sitio que no es local exige una autorización escrita")
     ref = _texto(a.get("ref"), "autorizacion.ref", 64)
