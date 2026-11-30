@@ -58,7 +58,7 @@ def test_menu_agrupado_reparte_todas_las_secciones():
     js = (RAIZ / "monitoreo" / "web" / "app.js").read_text(encoding="utf-8")
     bloque = js[js.index("const VIEWS = {"):js.index("};", js.index("const VIEWS = {"))]
     vistas = re.findall(r'^\s+"?([a-z-]+)"?: \{ t:', bloque, re.M)
-    assert len(vistas) == 21, vistas   # +1: «Páginas observadas»; +1: «Red» (Network Engine, solo lectura); +1: «Estado de Cauce» (E14)
+    assert len(vistas) == 22, vistas   # +1: «Jornada» (E15); +1: «Páginas observadas»; +1: «Red» (Network Engine, solo lectura); +1: «Estado de Cauce» (E14)
     principal = re.search(r"const NAV_PRINCIPAL = \[(.*?)\];", js, re.S).group(1)
     grupos = re.findall(r'\["[a-z]+", "[^"]+", \[(.*?)\]\]', js)
     assert len(grupos) == 3, grupos

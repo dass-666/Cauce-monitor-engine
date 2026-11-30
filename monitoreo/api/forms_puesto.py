@@ -25,6 +25,11 @@ def estado(user: CurrentUser = Depends(current_user)):
 @router.post("/expedientes/{eid}/forms-puesto/preparar")
 def preparar(eid: int, body: PrepararIn, request: Request, user: CurrentUser = Depends(current_user),
              db: Database = Depends(get_db)):
+    from ..planificador import jornada as jo
+    try:
+        jo.exigir_en_curso(db, utcnow())
+    except jo.ErrorJornada as e:
+        raise HTTPException(e.http, {"codigo": "JORNADA_DETENIDA", "mensaje": e.mensaje}) from e
     try:
         return pf.preparar(db, eid, body.perfil, user, utcnow(), ip=request.client.host if request.client else "",
                            por_etapas=body.por_etapas)

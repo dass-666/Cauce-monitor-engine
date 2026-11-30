@@ -1,0 +1,94 @@
+// ---------------------------------------------------------------- E15 · «Jornada» (solo laboratorio)
+// El día de trabajo en una pantalla, hecho con lo que ya existía: «Estado de Cauce» (lo que necesita a una persona y las
+// conexiones), la «Cola de Forms» (situación de cada expediente en Forms, folios) y las páginas observadas
+// (disponibilidad). Lo único nuevo es iniciar, pausar y finalizar la jornada (/api/jornada). En pausa no se observa ni se
+// prepara nada nuevo; lo que ya está en Forms sigue esperando a la persona. La modalidad sigue siendo supervisada.
+const JORNADA_E = {
+  SIN_INICIAR: ["", "Sin iniciar"], EN_CURSO: ["b-ok", "En curso"], EN_PAUSA: ["b-warn", "En pausa"], FINALIZADA: ["b-info", "Finalizada"],
+};
+const JORNADA_FUENTE = { OBSERVANDO: ["b-ok", "Observando"], EN_PAUSA: ["b-warn", "En pausa (jornada)"], FALLO: ["b-bad", "Detenida por fallos"], DETENIDA: ["", "Detenida"] };
+const jornadaHace = (ms) => { if (!ms) return "—"; const s = Math.max(0, Math.round((Date.now() - ms) / 1000)); return s < 60 ? `hace ${s} s` : s < 3600 ? `hace ${Math.round(s / 60)} min` : `hace ${Math.round(s / 3600)} h`; };
+
+function jornadaControles(j) {
+  if (!j.puede_controlar) return h("p", { class: "muted" }, "Solo un administrador inicia, pausa o finaliza la jornada.");
+  const pedir = (accion, texto) => async (ev) => {
+    if (accion === "finalizar" && !confirm("¿Finalizar la jornada de hoy? Se detiene la observación y no se prepara nada nuevo. Puede volver a iniciarla.")) return;
+    ev.target.disabled = true;
+    try {
+      const r = await api("/api/jornada/" + accion, { method: "POST" });
+      toast(texto + (r.observadores_reanudados ? ` · ${r.observadores_reanudados} fuente(s) reanudada(s)` : "") +
+        (r.observadores_detenidos ? ` · ${r.observadores_detenidos} fuente(s) en pausa` : "") +
+        (r.sin_autorizacion && r.sin_autorizacion.length ? ` · ${r.sin_autorizacion.length} sin autorización vigente: no se reanudan` : ""), 6000);
+    } catch (e) { toast("⚠ " + e.message, 6000); }
+    S.dirty = false; refresh(true);
+  };
+  const corre = j.estado === "EN_CURSO";
+  return h("div", { class: "actions", id: "jornada-controles" },
+    h("button", { class: "btn primary", id: "jornada-iniciar", disabled: corre ? true : null, onclick: pedir("iniciar", j.estado === "SIN_INICIAR" ? "Jornada iniciada" : "Jornada reanudada") },
+      j.estado === "SIN_INICIAR" ? "Iniciar jornada" : j.estado === "FINALIZADA" ? "Volver a iniciar" : "Reanudar"),
+    h("button", { class: "btn", id: "jornada-pausar", disabled: corre ? null : true, onclick: pedir("pausar", "Jornada en pausa") }, "Pausar"),
+    h("button", { class: "btn danger", id: "jornada-finalizar", disabled: j.estado === "EN_CURSO" || j.estado === "EN_PAUSA" ? null : true, onclick: pedir("finalizar", "Jornada finalizada") }, "Finalizar"));
+}
+
+async function viewJornada() {
+  const [j, d, redDet, lista, st] = await Promise.all([api("/api/jornada"), api("/api/cauce/resumen"), api("/api/red").catch(() => null),
+    api("/api/expedientes?limit=500"), api("/api/forms-puesto")]);
+  const forms = d.forms || {}, ais = d.aislamiento || {}, e = JORNADA_E[j.estado] || ["", j.estado];
+  // situación en Forms: la misma consulta y la misma memoria que la Cola (no se repite trabajo entre las dos pantallas)
+  const c = colaS();
+  const activos = lista.filter((x) => COLA_ACTIVOS.includes(x.estado) && !x.anonimizado);
+  if (st.disponible && (!c.sit || Date.now() - c.sitEn > 6000)) {
+    c.sit = activos.length ? await api("/api/forms-puesto/cola?ids=" + activos.map((x) => x.id).join(",")).catch(() => ({ expedientes: [] })) : { expedientes: [] };
+    c.sitEn = Date.now();
+  }
+  const por = Object.fromEntries(((st.disponible && c.sit) ? c.sit.expedientes || [] : []).map((x) => [x.id, x]));
+  const situ = (x) => (c.preparados.has(x.id) && ["SIN_ENVIO", "NO_RECIBIDO"].includes((por[x.id] || {}).veredicto)) ? "ESPERANDO" : (por[x.id] || {}).veredicto;
+  const pendientes = activos.filter((x) => (por[x.id] || {}).preparable && situ(x) !== "ESPERANDO");
+  const preparados = activos.filter((x) => situ(x) === "ESPERANDO");
+  const revisar = activos.filter((x) => ["POR_REVISAR", "DUPLICADO", "SIN_REFERENCIA"].includes(situ(x)) || x.estado === "REVISION");
+  const recibidos = activos.filter((x) => situ(x) === "RECIBIDO");
+  const plan = j.plan || {}, pe = plan.por_estado || {};
+  const corre = j.estado === "EN_CURSO" || j.estado === "SIN_INICIAR";
+  const atencion = (d.atencion || []).filter((a) => a.nivel !== "info");
+  const enlace = (x) => h("a", { href: "#", onclick: (ev) => { ev.preventDefault(); showExpediente(x.id); } }, h("b", {}, x.codigo));
+  const ir = h("button", { class: "btn primary", id: "jornada-ir-cola", disabled: corre && st.disponible && pendientes.length ? null : true,
+    onclick: () => { c.filtro = "pendientes"; c.pagina = 0; location.hash = "#cola"; } }, pendientes.length ? `Preparar en la Cola (${pendientes.length} pendiente(s))` : "Nada pendiente de preparar");
+  return h("div", { id: "jornada", "data-estado": j.estado },
+    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Jornada ", h("span", { class: "badge " + e[0], id: "jornada-estado" }, e[1])),
+      h("div", { class: "muted" }, `${j.fecha} · laboratorio, datos ficticios · Forms en modalidad ${forms.modalidad || "supervisada"} (la automática sigue apagada)`)),
+      jornadaControles(j)),
+    j.estado === "EN_PAUSA" ? h("p", { class: "aviso-origen sim", id: "jornada-aviso" }, "En pausa: la observación está detenida y no se prepara ningún formulario nuevo. Lo que ya está en Forms sigue esperando su confirmación.") :
+      j.estado === "FINALIZADA" ? h("p", { class: "aviso-origen sim", id: "jornada-aviso" }, "Jornada finalizada: observación detenida y preparación cerrada hasta que se vuelva a iniciar.") : null,
+    h("div", { class: "grid kpis" },
+      kpi("Pendientes de preparar", h("span", { id: "jornada-pendientes" }, num(pendientes.length)), `${activos.length} expediente(s) activos` + (plan.id ? ` · ${num(plan.vivos)} en el plan de hoy` : "")),
+      kpi("Preparados", h("span", { id: "jornada-preparados" }, num(preparados.length + (pe.OPERACION_PREPARADA || 0))), "falta confirmar ENVIAR en Forms"),
+      kpi("Requieren intervención", h("span", { id: "jornada-intervencion" }, num(revisar.length + atencion.length)), `${revisar.length} expediente(s) · ${atencion.length} aviso(s)`),
+      kpi("Folios confirmados", h("span", { id: "jornada-folios" }, num(recibidos.length + (pe.CONFIRMADO || 0))), "recibidos por el portal")),
+    h("div", { class: "section" }, card("Requieren intervención",
+      cauceAtencion(atencion),
+      revisar.length ? table([{ t: "Expediente", f: enlace }, { t: "Estado", f: (x) => x.estado.replace(/_/g, " ") },
+        { t: "Por qué", f: (x) => { const v = COLA_V[situ(x)]; return v ? h("span", { class: "badge " + v[0] }, v[1]) : "en revisión en Monitor"; } }], revisar.slice(0, 10)) : null)),
+    h("div", { class: "section" }, card("Preparación supervisada de formularios",
+      st.disponible ? h("div", {},
+        h("p", {}, "Forms rellena y verifica cada expediente; la persona revisa y confirma con ENVIAR en Forms. Lo ya recibido o por revisar no se vuelve a preparar."),
+        h("div", { class: "actions" }, ir, cauceAbrirForms(forms, ais)),
+        !corre ? h("p", { class: "muted" }, "Reanude la jornada para preparar.") : null,
+        pendientes.length ? h("p", { class: "muted", id: "jornada-siguientes" }, "Siguientes: ", pendientes.slice(0, 6).map((x) => x.codigo).join(" · ")) : null,
+        preparados.length ? h("p", {}, h("span", { class: "badge b-info" }, "Esperan ENVIAR"), " ", preparados.map((x) => x.codigo).join(" · ")) : null)
+        : h("p", {}, h("span", { class: "badge b-warn" }, "Forms no disponible"), " ", st.motivo || "", " ", h("a", { href: "#cauce" }, "Estado de Cauce")))),
+    h("div", { class: "section" }, card("Disponibilidad detectada en fuentes autorizadas",
+      j.fuentes.length ? table([{ t: "Fuente", f: (f) => h("b", {}, f.nombre) }, { t: "Tipo", f: (f) => f.tipo === "pagina" ? "página observada" : "calendario del portal" },
+        { t: "Situación", f: (f) => { const v = JORNADA_FUENTE[f.situacion] || ["", f.situacion]; return h("span", { class: "badge " + v[0], "data-fuente": f.situacion }, v[1]); } },
+        { t: "Última lectura", f: (f) => jornadaHace(f.ultimo_latido) }], j.fuentes)
+        : h("p", { class: "muted" }, "No hay fuentes configuradas."),
+      h("p", { class: "muted" }, `${num(j.disponibilidad.ultimas_24h)} día(s) disponibles detectados en 24 h. Configurar fuentes: `, h("a", { href: "#fuentes-web" }, "Páginas observadas"), "."),
+      j.disponibilidad.recientes.length ? table([{ t: "Día", f: (r) => h("b", {}, r.fecha || "—") }, { t: "Sucursal", f: (r) => r.sucursal }, { t: "Trámite", f: (r) => r.tramite },
+        { t: "Lugares", num: true, f: (r) => r.unidades === null || r.unidades === undefined ? "—" : num(r.unidades) }, { t: "Uso", f: (r) => r.consumo.replace(/_/g, " ").toLowerCase() },
+        { t: "Detectado", f: (r) => fmtTime(r.detectado_en) }], j.disponibilidad.recientes) : null)),
+    h("div", { class: "section" }, card("Conexiones físicas", cauceConexiones(redDet))),
+    h("div", { class: "section" }, card("Resultados y folios confirmados",
+      recibidos.length ? table([{ t: "Expediente", f: enlace }, { t: "Resultado", f: () => h("span", { class: "badge b-ok" }, "Recibido") },
+        { t: "Folio", f: (x) => h("b", { "data-folio": x.id }, (por[x.id] || {}).folio || "—") }], recibidos)
+        : h("p", { class: "muted" }, "Todavía no hay folios recibidos entre los expedientes activos."),
+      plan.id ? h("p", { class: "muted" }, `Plan de hoy: ${num(pe.CONFIRMADO || 0)} cita(s) confirmada(s) · ${num(pe.ASIGNADO || 0)} asignada(s) · ${num(pe.EN_ESPERA || 0)} en espera.`) : null)));
+}

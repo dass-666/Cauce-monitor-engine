@@ -215,6 +215,7 @@ const VIEWS = {
   alertas: { t: "Notificaciones", f: viewNotificaciones },
   supervision: { t: "Supervisión", f: viewSupervision, admin: true },
   tramites: { t: "Trámites a mano", f: () => viewTramitesManuales(), lab: true },   // v2.0 · P2: captura manual (ventanilla.js)
+  jornada: { t: "Jornada", f: () => viewJornada(), lab: true },       // E15: el día de trabajo en una pantalla (jornada.js)
   cauce: { t: "Estado de Cauce", f: () => viewCauce(), lab: true },   // E14: los tres motores en una pantalla (cauce.js)
   cola: { t: "Cola de Forms", f: () => viewCola(), lab: true },       // E15: varios expedientes desde una pantalla (cola.js)
   red: { t: "Red", f: () => viewRed() },   // estado de red según Network Engine, solo lectura (red.js); también en producción
@@ -230,7 +231,7 @@ const vistaVisible = (v) => (!v.admin || isAdmin()) && (!v.lab || labOn()) && (!
 // Menú superior: el trabajo diario a la vista y las secciones técnicas agrupadas en desplegables. Solo cambia
 // dónde se muestra cada enlace: qué secciones existen y para quién lo siguen decidiendo VIEWS y vistaVisible.
 // Las de laboratorio («lab») no aparecen en producción porque vistaVisible las filtra antes de agrupar.
-const NAV_PRINCIPAL = ["cauce", "cola", "panel", "importar", "expedientes", "ventanilla", "recuperacion"];
+const NAV_PRINCIPAL = ["jornada", "cauce", "cola", "panel", "importar", "expedientes", "ventanilla", "recuperacion"];
 const NAV_GRUPOS = [
   ["operacion", "Operación", ["captura", "solicitudes", "alertas", "supervision", "tramites", "fuentes-web"]],
   ["sistema", "Sistema", ["inicio", "monitor", "salud", "red", "conexiones", "config"]],

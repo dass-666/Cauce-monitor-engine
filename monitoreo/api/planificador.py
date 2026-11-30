@@ -284,6 +284,11 @@ def mis_coincidencias(user: CurrentUser = Depends(current_user), db: Database = 
 
 @router.post("/planificador/elementos/{elemento_id}/preparar")
 def preparar(elemento_id: int, user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
+    from ..planificador import jornada as jo
+    try:
+        jo.exigir_en_curso(db, utcnow())
+    except jo.ErrorJornada as e:
+        raise HTTPException(e.http, e.mensaje) from e
     try:
         return operacion.preparar(db, elemento_id, user, utcnow())
     except operacion.ErrorOperacion as e:

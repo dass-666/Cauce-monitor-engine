@@ -243,6 +243,8 @@ def create_app(db_url: str | None = None, start_engine: bool | None = None, seed
     app.include_router(forms_puesto_router)
     from .api.cauce import router as cauce_router                 # E14: «Estado de Cauce», los tres motores en una pantalla
     app.include_router(cauce_router)
+    from .api.jornada import router as jornada_router             # E15: panel «Jornada» (iniciar, pausar, finalizar)
+    app.include_router(jornada_router)
     # Flujo administrativo (captura, consentimiento, ventanilla, plan, mesa de control): siempre fuera de
     # producción; en producción solo con MONITOREO_PRODUCCION_FLUJO_ADMIN=1 (desactivado por omisión).
     # Laboratorio, portal de prueba, emuladores y rutas de prueba: NUNCA en producción. Ver monitoreo/modulos.py.
