@@ -47,6 +47,7 @@ def test_calendario_con_mes_en_letra_dias_horas_y_zona(lengua, operacion_mx):
         assert c["perfil"]["fecha"] == {"atributo": "aria-label", "formato": "TEXTO"}
         prop = {v["texto"]: v["propuesta"] for v in c["estado"]["valores"]}
         assert prop["disabled"] == "no_disponible" and prop["otro-mes"] == "no_disponible" and prop["*"] == "disponible"
+        assert any(x.get("atributo") == "class" for x in c["campos"])      # la pantalla puede elegirla
         assert c["horario"]["zona"] == "#horas" and c["horario"]["seleccionado"] == ".selected"
         assert c["zona_horaria"] == "@#zona"
         perfil = {**c["perfil"], "estado": {"atributo": "class", "disponible": ["*"], "no_disponible": ["disabled", "otro-mes"]},

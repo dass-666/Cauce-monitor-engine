@@ -434,7 +434,9 @@ function analizarEnPagina() {
       // todo lo que hay dentro del elemento, para que la persona corrija una asignación eligiendo (sin escribir selectores)
       campos: [...[...campos.values()].map((c) => ({ selector: c.selector, ejemplos: distintos(c.valores).slice(0, 4).map((v) => v.slice(0, 50)),
         distintos: distintos(c.valores).length })),
-        ...Object.entries(attrs).map(([n, v]) => ({ atributo: n, ejemplos: distintos(v).slice(0, 4).map((x) => x.slice(0, 50)), distintos: distintos(v).length }))],
+        ...Object.entries(attrs).map(([n, v]) => ({ atributo: n, ejemplos: distintos(v).slice(0, 4).map((x) => x.slice(0, 50)), distintos: distintos(v).length })),
+        // E15: la disponibilidad por clases también se puede elegir en la lista (si no, la pantalla no la usaría)
+        ...(estado && estado.atributo === "class" ? [{ atributo: "class", ejemplos: estado.valores.filter((x) => x !== "*").slice(0, 4), distintos: estado.valores.length }] : [])],
       ejemplo_html: it0.outerHTML.slice(0, 400) };
   };
   const out = cand.slice(0, 3).map(propuesta);
