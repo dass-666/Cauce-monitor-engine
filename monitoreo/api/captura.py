@@ -45,6 +45,8 @@ class ExpedienteIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     consentimiento: ConsentimientoIn | None = None          # v2.2: se registra en la misma transacción que el alta
     nombre: str | None = _s
+    nombres: str | None = Field(default=None, max_length=96)       # E15: por separado (opcional)
+    apellidos: str | None = Field(default=None, max_length=96)
     fecha_nacimiento: str | None = Field(default=None, max_length=10)
     telefono: str | None = Field(default=None, max_length=20)
     telefono_confirmacion: str | None = Field(default=None, max_length=20)

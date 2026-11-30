@@ -229,6 +229,7 @@ function agrupar(items) {
   return dias;
 }
 
+const consultadas = new Set();     // E15: fechas (de la página) cuyas horas se leyeron
 async function leerDias() {
   const r = await page.evaluate(extraerEnPagina, P);
   stats.extracciones++;
@@ -244,7 +245,19 @@ async function leerDias() {
     }
   }
   stats.zona_pagina = r.tz || null;
-  return { zona: r.zona, dias: agrupar(r.items), no: r.no, muestras: r.muestras, total: r.total,
+  const dias = agrupar(r.items);
+  // E15 · con horas por día, el aspecto del calendario NO basta: un día solo es DISPONIBLE si se leyeron horas para él;
+  // si se consultó y no tiene ninguna, AGOTADO; si no se consultó, SIN_CONSULTAR (Monitor no lo cuenta ni a favor ni
+  // en contra: no genera eventos).
+  if (r.horas_del_dia && r.horas_del_dia.fecha) consultadas.add(r.horas_del_dia.fecha);
+  if (P.horario) {
+    for (const d of dias.values()) {
+      if (d.estado !== "DISPONIBLE") continue;
+      d.estado = d.horas.length ? "DISPONIBLE" : consultadas.has(d.fecha) ? "AGOTADO" : "SIN_CONSULTAR";
+      d.firma = `${d.estado}|${d.libres}|${d.horas.join(",")}`;
+    }
+  }
+  return { zona: r.zona, dias, no: r.no, muestras: r.muestras, total: r.total,
            horas_del_dia: r.horas_del_dia, tz: { pagina: r.tz || null, operacion: hacia, aviso: aviso_tz } };
 }
 
@@ -495,7 +508,8 @@ async function abrirSinCandado() {
           recorridos.push(r.horas_del_dia ? { fecha: r.horas_del_dia.fecha, horas: r.horas_del_dia.horas } : { fecha: it.fecha, horas: null });
           for (const [k, d] of r.dias) {
             const prev = dias.get(k);
-            if (prev && d.horas.length) { prev.horas = [...new Set([...prev.horas, ...d.horas])].sort(); prev.firma = `${prev.estado}|${prev.libres}|${prev.horas.join(",")}`; }
+            if (prev && d.horas.length) { prev.horas = [...new Set([...prev.horas, ...d.horas])].sort(); prev.estado = "DISPONIBLE"; prev.firma = `${prev.estado}|${prev.libres}|${prev.horas.join(",")}`; }
+            else if (prev && d.estado === "AGOTADO" && prev.estado === "SIN_CONSULTAR") { prev.estado = "AGOTADO"; prev.firma = `${prev.estado}|${prev.libres}|`; }
             else if (!prev) dias.set(k, d);
           }
         } catch (e) { recorridos.push({ fecha: it.fecha, horas: null, error: String(e.message || e).split("\n")[0].slice(0, 120) }); }

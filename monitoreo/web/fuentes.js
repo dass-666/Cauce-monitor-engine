@@ -88,7 +88,8 @@ function fwResultado(r) {
     dias.length ? table([
       { t: "Sucursal", f: (d) => h("b", {}, d.sucursal || "—") },
       { t: "Fecha", f: (d) => d.fecha },
-      { t: "Estado", f: (d) => h("span", { class: "badge " + (d.estado === "DISPONIBLE" ? "b-ok" : "b-warn") }, d.estado === "DISPONIBLE" ? "Disponible" : "Sin lugares") },
+      { t: "Estado", f: (d) => h("span", { class: "badge " + (d.estado === "DISPONIBLE" ? "b-ok" : d.estado === "SIN_CONSULTAR" ? "" : "b-warn"), "data-estado": d.estado },
+        d.estado === "DISPONIBLE" ? "Disponible" : d.estado === "SIN_CONSULTAR" ? "Sin consultar" : "Sin lugares") },
       { t: "Lugares", f: (d) => d.libres == null ? "—" : String(d.libres), num: true },
       { t: "Horas", f: (d) => (d.horas || []).join(", ") || "—" }], dias) : null,
     // E15: horas del día elegido, días recorridos en la vista previa y zona horaria aplicada

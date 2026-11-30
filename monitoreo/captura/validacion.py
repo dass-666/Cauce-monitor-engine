@@ -26,6 +26,7 @@ DOMINIOS_PRUEBA = ("example.com", "example.net", "example.org")
 TLD_PRUEBA = (".test", ".example", ".invalid", ".localhost")
 PREFIJO_TELEFONO_LAB = "555"
 
+_PARTE = re.compile(r"^[A-Za-zÀ-ÿ'´.-]+( [A-Za-zÀ-ÿ'´.-]+)*$")      # E15: nombre(s) o apellido(s)
 _NOMBRE = re.compile(r"^[A-Za-zÀ-ÿ'´.-]+( [A-Za-zÀ-ÿ'´.-]+)+$")
 _CORREO = re.compile(r"^[a-z0-9._%+-]{1,64}@[a-z0-9.-]{1,190}\.[a-z]{2,24}$")
 _IDENT = re.compile(r"^[A-Z0-9-]{3,32}$")
@@ -96,6 +97,25 @@ def validar(entrada: dict, regiones: set[str], parcial: bool = False, hoy: date 
             e[campo] = "Campo obligatorio"
         return True
 
+    # E15: nombre(s) y apellido(s) por separado. Si llegan, «nombre» (completo) es su unión; si también llega «nombre»,
+    # tiene que coincidir. Un cambio solo de «nombre» (modificación) deja las partes vacías: no se dividen solas.
+    nb = normalizar_nombre(str(entrada.get("nombres") or ""))
+    ap = normalizar_nombre(str(entrada.get("apellidos") or ""))
+    if nb or ap:
+        if not (nb and ap):
+            e["nombres" if not nb else "apellidos"] = "Indique nombre(s) y apellido(s), o solo el nombre completo"
+        elif not (_PARTE.match(nb) and _PARTE.match(ap)) or len(nb) > 96 or len(ap) > 96:
+            e["nombres" if not _PARTE.match(nb) else "apellidos"] = "Solo letras"
+        else:
+            completo = f"{nb} {ap}"
+            if "nombre" in presentes and clave_nombre(entrada["nombre"]) != clave_nombre(completo):
+                e["nombre"] = "El nombre completo no coincide con nombre(s) y apellido(s)"
+            else:
+                entrada = {**entrada, "nombre": completo}
+                presentes.add("nombre")
+                r.datos["nombres"], r.datos["apellidos"] = nb, ap
+    elif parcial and "nombre" in presentes:
+        r.datos["nombres"] = r.datos["apellidos"] = None
     if not falta("nombre"):
         n = normalizar_nombre(entrada["nombre"])
         if not (5 <= len(n) <= 128) or not _NOMBRE.match(n):
@@ -245,5 +265,5 @@ def enmascarar_correo(c: str) -> str:
     return (u[:1] + "•••@" + d) if d else "•••"
 
 
-CAMPOS_PERSONALES = ("nombre", "fecha_nacimiento", "telefono", "correo", "id_registro_previo", "id_externo",
+CAMPOS_PERSONALES = ("nombre", "nombres", "apellidos", "fecha_nacimiento", "telefono", "correo", "id_registro_previo", "id_externo",
                      "folio_anterior")

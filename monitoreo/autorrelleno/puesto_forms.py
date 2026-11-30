@@ -41,7 +41,7 @@ from ..models import Expediente
 VARIABLE = "MONITOREO_FORMS_PUESTO_URL"
 VARIABLE_SECRETO = "MONITOREO_FORMS_PUESTO_SECRETO_FILE"
 # Modelo plano del expediente que entiende Forms (mismos nombres que las columnas de Monitor).
-MODELO = ("nombre", "fecha_nacimiento", "telefono", "correo", "id_externo", "id_registro_previo", "folio_anterior",
+MODELO = ("nombre", "nombres", "apellidos", "fecha_nacimiento", "telefono", "correo", "id_externo", "id_registro_previo", "folio_anterior",
           "tipo_tramite", "operacion", "region", "sucursal", "fecha_solicitada", "fechas_desde", "fechas_hasta", "modo")
 _PERFIL = re.compile(r"[a-z0-9_]{1,40}")
 TIEMPO_S = 150.0
@@ -162,6 +162,9 @@ def estado() -> dict:
 
 def _plano(exp: Expediente, rutas: set[str]) -> dict:
     out = {}
+    if rutas & {"nombres", "apellidos"}:
+        # E15: si el expediente no tiene las partes, Forms las deriva de «nombre» SOLO sin ambigüedad (o las pide)
+        rutas = rutas | {"nombre"}
     for k in MODELO:
         if k not in rutas:
             continue

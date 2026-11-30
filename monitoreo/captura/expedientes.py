@@ -521,14 +521,16 @@ def vista(s: Session, exp: Expediente, completa: bool = False) -> dict:
             "fechas_desde": exp.fechas_desde.isoformat() if exp.fechas_desde else None,
             "fechas_hasta": exp.fechas_hasta.isoformat() if exp.fechas_hasta else None}
     if exp.anonimizado_en is not None:
-        base.update(nombre="(anonimizado)", fecha_nacimiento=None, telefono=None, correo=None,
+        base.update(nombre="(anonimizado)", nombres=None, apellidos=None, fecha_nacimiento=None, telefono=None, correo=None,
                     id_registro_previo=None, id_externo=None, folio_anterior=None, datos_completos=False)
     elif completa:
-        base.update(nombre=exp.nombre, fecha_nacimiento=exp.fecha_nacimiento.isoformat() if exp.fecha_nacimiento else None,
+        base.update(nombre=exp.nombre, nombres=exp.nombres, apellidos=exp.apellidos, fecha_nacimiento=exp.fecha_nacimiento.isoformat() if exp.fecha_nacimiento else None,
                     telefono=exp.telefono, correo=exp.correo, id_registro_previo=exp.id_registro_previo,
                     id_externo=exp.id_externo, folio_anterior=exp.folio_anterior, datos_completos=True)
     else:
         base.update(nombre=val.enmascarar_nombre(exp.nombre),
+                    nombres=val.enmascarar_nombre(exp.nombres) if exp.nombres else None,
+                    apellidos=val.enmascarar_nombre(exp.apellidos) if exp.apellidos else None,
                     fecha_nacimiento="••••-••-••" if exp.fecha_nacimiento else None,
                     telefono=val.enmascarar_telefono(exp.telefono) if exp.telefono else None,
                     correo=val.enmascarar_correo(exp.correo) if exp.correo else None,

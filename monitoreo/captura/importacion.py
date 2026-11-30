@@ -513,6 +513,10 @@ def _filas(s, hoja: list[list[Celda]], cols: dict[int, str], formato_fecha: str,
         partes = [crudo.pop(k, "") for k in ("nombres", "apellido_paterno", "apellido_materno", "apellidos")]
         if not crudo.get("nombre") and any(partes):
             crudo["nombre"] = " ".join(p for p in partes if p)
+        # E15: si la hoja trae nombre(s) Y apellido(s), también se guardan por separado
+        apellidos = " ".join(p for p in partes[1:] if p)
+        if partes[0] and apellidos:
+            crudo["nombres"], crudo["apellidos"] = partes[0], apellidos
         for k in ("nombres", "apellido_paterno", "apellido_materno", "apellidos"):
             if k in errores:
                 errores["nombre"] = errores.pop(k)

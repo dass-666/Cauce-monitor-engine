@@ -91,8 +91,11 @@ function formExpediente() {
       errs.replaceChildren(err.message, det ? h("ul", {}, Object.entries(det).map(([k, v]) => h("li", {}, `${k}: ${v}`))) : "");
     }
   } },
-    h("p", { class: "muted full" }, "Obligatorios: nombre, región y trámite. Lo demás puede completarse después: mientras falte algo el expediente queda INCOMPLETO y no se asigna."),
-    field("Nombre completo (ficticio)", inp("nombre", { required: true, maxlength: 128, placeholder: "Ana Ficticia Ruiz" }), "full"),
+    h("p", { class: "muted full" }, "Obligatorios: nombre (completo, o nombre(s) y apellido(s) por separado), región y trámite. Lo demás puede completarse después: mientras falte algo el expediente queda INCOMPLETO y no se asigna."),
+    field("Nombre completo (ficticio)", inp("nombre", { maxlength: 128, placeholder: "Ana Ficticia Ruiz" }), "full"),
+    // E15: o por separado (si se registran, el nombre completo es su unión; no hace falta escribirlo dos veces)
+    field("Nombre(s) (opcional, por separado)", inp("nombres", { maxlength: 96, placeholder: "Ana" })),
+    field("Apellido(s) (opcional, por separado)", inp("apellidos", { maxlength: 96, placeholder: "Ficticia Ruiz" })),
     field("Fecha de nacimiento", inp("fecha_nacimiento", { type: "date" })),
     field("Identificador de registro previo", inp("id_registro_previo", { maxlength: 32, placeholder: "REG000001" })),
     field("Teléfono (ficticio, 555…)", inp("telefono", { maxlength: 20, inputmode: "tel", placeholder: "5550000001" })),

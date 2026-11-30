@@ -25,6 +25,7 @@ def html(lengua: str = "es") -> str:
   <span class="dia selected" aria-label="{f(2, 'diciembre')}">2</span>
   <span class="dia disabled" aria-label="{f(3, 'diciembre')}">3</span>
   <span class="dia" aria-disabled="true" aria-label="{f(4, 'diciembre')}">4</span>
+  <span class="dia" aria-label="{f(7, 'diciembre')}">7</span>
 </div>
 <div id="horas"><button>01:00</button><button>9:30 am</button><button disabled>10:00</button></div>
 </body></html>"""
@@ -43,7 +44,7 @@ def test_calendario_con_mes_en_letra_dias_horas_y_zona(lengua, operacion_mx):
         r = fw.analizar(pag.url)
         assert r["estado"] == "PROPUESTA", r
         c = r["candidatos"][0]
-        assert (c["zona"], c["elemento"], c["elementos"]) == ("#cal", ".dia", 5)
+        assert (c["zona"], c["elemento"], c["elementos"]) == ("#cal", ".dia", 6)
         assert c["perfil"]["fecha"] == {"atributo": "aria-label", "formato": "TEXTO"}
         prop = {v["texto"]: v["propuesta"] for v in c["estado"]["valores"]}
         assert prop["disabled"] == "no_disponible" and prop["otro-mes"] == "no_disponible" and prop["*"] == "disponible"
@@ -60,7 +61,9 @@ def test_calendario_con_mes_en_letra_dias_horas_y_zona(lengua, operacion_mx):
         assert dias["2026-11-30"]["estado"] == "AGOTADO"          # de otro mes
         assert dias["2026-12-03"]["estado"] == "AGOTADO"          # deshabilitado por clase
         assert dias["2026-12-04"]["estado"] == "AGOTADO"          # aria-disabled
-        assert dias["2026-12-01"]["estado"] == dias["2026-12-02"]["estado"] == "DISPONIBLE"
+        assert dias["2026-12-01"]["estado"] == dias["2026-12-02"]["estado"] == "DISPONIBLE"   # con horas leídas
+        # parece disponible en el calendario, pero nadie leyó sus horas: no se presupone
+        assert dias["2026-12-07"]["estado"] == "SIN_CONSULTAR"
         # horas del día elegido (2-dic en Madrid) llevadas a Ciudad de México: 01:00 Madrid = 18:00 del 1-dic
         assert p["horas_del_dia"] == {"fecha": "2026-12-02", "horas": ["01:00", "09:30"]}
         assert dias["2026-12-02"]["horas"] == ["02:30"] and dias["2026-12-01"]["horas"] == ["18:00"]

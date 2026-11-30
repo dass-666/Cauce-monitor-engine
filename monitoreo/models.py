@@ -426,6 +426,9 @@ class Expediente(Base):
     id_externo: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
     id_registro_previo: Mapped[str | None] = mapped_column(String(32), nullable=True)
     nombre: Mapped[str] = mapped_column(String(128))
+    # E15: nombre(s) y apellido(s) por separado (opcionales; «nombre» sigue siendo el nombre completo)
+    nombres: Mapped[str | None] = mapped_column(String(96), nullable=True)
+    apellidos: Mapped[str | None] = mapped_column(String(96), nullable=True)
     # v1.6: un expediente puede crearse INCOMPLETO (preparación anticipada): estos tres pueden faltar
     fecha_nacimiento: Mapped[date | None] = mapped_column(Date, nullable=True)
     telefono: Mapped[str | None] = mapped_column(String(16), nullable=True)

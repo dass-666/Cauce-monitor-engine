@@ -41,6 +41,7 @@ CONSERVAR_RESPALDOS = 3
 
 def _anonimizar(exp: Expediente, now: datetime) -> None:
     exp.nombre, exp.fecha_nacimiento, exp.telefono, exp.correo = ANONIMO, None, None, None
+    exp.nombres = exp.apellidos = None
     exp.id_registro_previo, exp.id_externo, exp.folio_anterior = None, None, None
     exp.dedup_activo, exp.ultimo_error, exp.anonimizado_en, exp.updated_at = None, None, now, now
     exp.version += 1
