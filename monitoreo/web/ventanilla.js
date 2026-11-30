@@ -53,7 +53,7 @@ async function viewVentanilla() {
   const d = await api("/api/ventanilla");
   const m = d.mias;
   const cabecera = [
-    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Ventanilla"),
+    h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Ventanilla ", labOn() && VIEWS.jornada && vistaVisible(VIEWS.jornada) ? h("a", { href: "#jornada", class: "btn ghost small", id: "volver-jornada" }, "← Jornada") : null),
       h("div", { class: "muted" }, labOn() ? "Atención presencial. Laboratorio: portal de prueba propio y datos ficticios."
         : "Atención presencial. La cita se agenda a mano en el portal oficial y aquí se registra el folio."))),
     h("div", { class: "grid cols-2" }, progresoMeta(d),
@@ -102,6 +102,14 @@ Object.assign(BADGE, { EN_ESPERA: "b-info", OPERACION_PREPARADA: "b-warn", CONFI
   FIN_JORNADA: "", EN_PLAN: "b-info" });
 const PLAN_NOMBRE = { EN_ESPERA: "En espera", ASIGNADO: "Coincidencia", OPERACION_PREPARADA: "Operación preparada",
   CONFIRMADO: "Cita confirmada", RETIRADO: "Retirado", FIN_JORNADA: "Terminó la jornada" };
+// E15: qué toca hacer con cada expediente del plan (lo ve el operador en Jornada y en Ventanilla)
+function planSiguiente(e) {
+  if (e.estado === "CONFIRMADO") return `Cita confirmada · folio de cita ${e.folio || (e.reservacion || {}).folio || "—"}`;
+  if (e.estado === "OPERACION_PREPARADA") return e.mio ? "Confirmar la cita en Ventanilla (datos manuales, día y confirmación)" : "La atiende otro operador";
+  if (e.estado === "ASIGNADO") return e.puede_preparar ? `Preparar la cita del ${e.fecha_asignada} en ${e.sucursal_asignada}` : "Coincidencia lista: la prepara un operador";
+  if (e.estado === "EN_ESPERA") return e.devuelto ? `Volvió a la espera (${e.devuelto}): esperar otro día` : "Esperar un día disponible en sus fechas y sucursales";
+  return PLAN_NOMBRE[e.estado] || e.estado;
+}
 const planBadge = (e) => h("span", { class: "badge " + (BADGE[e] || ""), "data-estado-plan": e }, PLAN_NOMBRE[e] || e);
 
 function rangoFechas(f) {
@@ -112,12 +120,14 @@ function rangoFechas(f) {
 
 async function abrirEnAtencion(expId, atencionId, abiertas) {
   // Si ya hay una atención abierta para ese expediente se retoma; si no, se abre una y se vincula.
+  // E15: desde «Jornada» se sigue en Ventanilla (misma atención, mismo flujo de confirmación humana)
+  const mostrar = () => { if (S.view !== "ventanilla") location.hash = "#ventanilla"; else refresh(true, true); };
   const ya = atencionId || ((abiertas || []).find((a) => a.expediente && a.expediente.id === expId) || {}).id;
-  if (ya) { S.ventanilla.aid = ya; refresh(true, true); return; }
+  if (ya) { S.ventanilla.aid = ya; mostrar(); return; }
   const a = await api("/api/ventanilla/atenciones", { method: "POST", body: { clave: nuevaClave() } });
   await api(`/api/ventanilla/atenciones/${a.id}/expediente`, { method: "POST", body: { expediente_id: expId } });
   S.ventanilla = { aid: a.id, clave: null, paso: null };
-  refresh(true, true);
+  mostrar();
 }
 
 async function prepararDelPlan(el, abiertas, errs) {
@@ -170,7 +180,8 @@ function planDelDia(j, abiertas) {
   const filas = table([
     { t: "Expediente", f: (e) => h("b", { "data-plan-codigo": e.codigo }, e.codigo || "—") },
     { t: "Prioridad", num: true, f: (e) => e.prioridad },
-    { t: "Estado", f: (e) => h("span", {}, planBadge(e.estado), e.folio ? h("span", { class: "mono" }, " " + e.folio) : null) },
+    { t: "Estado", f: (e) => h("span", {}, planBadge(e.estado), e.folio ? h("span", { class: "mono", title: "Folio de la cita confirmada (no el de recepción de un formulario)" }, " cita " + e.folio) : null) },
+    { t: "Siguiente paso", f: (e) => h("span", { class: "muted", "data-siguiente": e.id }, planSiguiente(e)) },
     { t: "Sucursales", f: (e) => e.sucursales.join(", ") },
     { t: "Fechas aceptables", f: (e) => rangoFechas(e.fechas) },
     { t: "Día asignado", f: (e) => e.fecha_asignada ? h("span", {}, `${e.fecha_asignada} · ${e.sucursal_asignada}`,
@@ -178,7 +189,7 @@ function planDelDia(j, abiertas) {
       (e.devuelto ? h("span", { class: "muted" }, "volvió a la espera") : "—") },
     { t: "", f: (e) => h("div", { class: "actions" },
       e.puede_preparar ? h("button", { class: "btn primary", "data-preparar-plan": e.id, "data-fecha-asignada": e.fecha_asignada,
-        onclick: (ev) => { ev.stopPropagation(); prepararDelPlan(e, abiertas, errs); } }, "Preparar operación") : null,
+        onclick: (ev) => { ev.stopPropagation(); prepararDelPlan(e, abiertas, errs); } }, "Preparar cita") : null,
       e.puede_abrir && e.mio ? h("button", { class: "btn primary", "data-abrir-plan": e.id,
         onclick: (ev) => { ev.stopPropagation(); abrirEnAtencion(e.expediente_id, e.atencion_id, abiertas).catch((err) => { errs.textContent = err.message; }); } }, "Continuar") : null,
       j.administrar ? h("button", { class: "btn ghost small", "data-ver-expediente": e.expediente_id,
@@ -189,7 +200,7 @@ function planDelDia(j, abiertas) {
       kpi("En el plan", h("span", { id: "plan-vivos" }, `${p.vivos} de ${p.capacidad}`), "expedientes activos / capacidad"),
       kpi("Coincidencias", h("span", { id: "plan-coincidencias" }, num(p.coincidencias)), "días encontrados, listos para preparar"),
       kpi("Pendientes", h("span", { id: "plan-pendientes" }, num(p.pendientes)), "esperan un día compatible"),
-      kpi("Confirmadas", num(p.por_estado.CONFIRMADO || 0), "con folio comprobado")),
+      kpi("Citas confirmadas", h("span", { id: "plan-confirmadas" }, num(p.por_estado.CONFIRMADO || 0)), "folio de cita comprobado en el portal")),
     h("p", { class: "muted" }, "Pulsa una fila para ver sus fechas aceptables y por qué se le asignó (o no) un día. ",
       "Los expedientes del plan solo los asigna el plan: la cola general no los toma."),
     admin, filas, errs));

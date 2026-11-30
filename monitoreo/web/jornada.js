@@ -47,9 +47,32 @@ function jornadaConfirmarFin(j) {
     h("div", { class: "actions" }, si, h("button", { class: "btn", id: "jornada-finalizar-no", onclick: () => { S.jornadaFinalizar = false; refresh(true); } }, "Cancelar")));
 }
 
+// E15: el siguiente paso del operador con las citas del plan (lo mismo que Ventanilla, sin buscarlo)
+function jornadaSiguienteCita(c, abiertas) {
+  const els = (c.plan || {}).elementos || [];
+  const seguir = els.find((e) => e.estado === "OPERACION_PREPARADA" && e.mio);
+  const preparar = els.find((e) => e.puede_preparar);
+  const espera = els.filter((e) => e.estado === "EN_ESPERA").length;
+  const hechas = els.filter((e) => e.estado === "CONFIRMADO").length;
+  let texto, boton = null;
+  if (!c.plan) texto = "Todavía no hay plan de citas para hoy" + (c.administrar ? ": créelo abajo con los expedientes listos." : ": lo crea un administrador.");
+  else if (seguir) {
+    texto = `Siguiente: confirmar la cita de ${seguir.codigo} (${seguir.fecha_asignada} · ${seguir.sucursal_asignada}) en Ventanilla.`;
+    boton = h("button", { class: "btn primary", id: "jornada-cita-seguir", onclick: () => abrirEnAtencion(seguir.expediente_id, seguir.atencion_id, abiertas).catch((e) => toast("⚠ " + e.message, 6000)) }, "Continuar en Ventanilla");
+  } else if (preparar) {
+    texto = `Siguiente: preparar la cita de ${preparar.codigo} para el ${preparar.fecha_asignada} en ${preparar.sucursal_asignada}.`;
+    boton = h("button", { class: "btn primary", id: "jornada-cita-preparar", onclick: async () => {
+      try { await api(`/api/planificador/elementos/${preparar.id}/preparar`, { method: "POST" }); await abrirEnAtencion(preparar.expediente_id, null, abiertas); }
+      catch (e) { toast("⚠ " + e.message, 6000); refresh(true); } } }, "Preparar cita");
+  } else if (espera) texto = `${espera} expediente(s) esperan un día disponible en sus fechas y sucursales. ${hechas} cita(s) confirmada(s).`;
+  else texto = els.length ? `Sin pendientes: ${hechas} cita(s) confirmada(s).` : "El plan está vacío.";
+  return h("div", { class: "jornada-siguiente", id: "jornada-siguiente" }, h("p", {}, h("b", {}, texto)), boton);
+}
+
 async function viewJornada() {
-  const [j, d, redDet, lista, st] = await Promise.all([api("/api/jornada"), api("/api/cauce/resumen"), api("/api/red").catch(() => null),
-    api("/api/expedientes?limit=500"), api("/api/forms-puesto")]);
+  const [j, d, redDet, lista, st, citas, vent] = await Promise.all([api("/api/jornada"), api("/api/cauce/resumen"), api("/api/red").catch(() => null),
+    api("/api/expedientes?limit=500"), api("/api/forms-puesto"), api("/api/planificador/jornada").catch(() => null),
+    api("/api/ventanilla").catch(() => null)]);
   const forms = d.forms || {}, ais = d.aislamiento || {}, e = JORNADA_E[j.estado] || ["", j.estado];
   // situación en Forms: la misma consulta y la misma memoria que la Cola (no se repite trabajo entre las dos pantallas)
   const c = colaS();
@@ -81,11 +104,14 @@ async function viewJornada() {
       kpi("Pendientes de preparar", h("span", { id: "jornada-pendientes" }, num(pendientes.length)), `${activos.length} expediente(s) activos` + (plan.id ? ` · ${num(plan.vivos)} en el plan de hoy` : "")),
       kpi("Preparados", h("span", { id: "jornada-preparados" }, num(preparados.length)), "verificados: falta confirmar en la Cola"),
       kpi("Requieren intervención", h("span", { id: "jornada-intervencion" }, num(revisar.length + atencion.length)), `${revisar.length} expediente(s) · ${atencion.length} aviso(s)`),
-      kpi("Formularios recibidos", h("span", { id: "jornada-folios" }, num(recibidos.length)), `folio de recepción · ${num(pe.CONFIRMADO || 0)} cita(s) confirmada(s)`)),
+      kpi("Formularios recibidos", h("span", { id: "jornada-folios" }, num(recibidos.length)), "folio de RECEPCIÓN del formulario"),
+      kpi("Citas confirmadas", h("span", { id: "jornada-citas-confirmadas" }, num((((citas || {}).plan || {}).por_estado || {}).CONFIRMADO || 0)), "folio de CITA comprobado en el portal")),
     h("div", { class: "section" }, card("Requieren intervención",
       cauceAtencion(atencion),
       revisar.length ? table([{ t: "Expediente", f: enlace }, { t: "Estado", f: (x) => x.estado.replace(/_/g, " ") },
         { t: "Por qué", f: (x) => { const v = COLA_V[situ(x)]; return v ? h("span", { class: "badge " + v[0] }, v[1]) : "en revisión en Monitor"; } }], revisar.slice(0, 10)) : null)),
+    citas ? h("div", { class: "section", id: "jornada-citas" }, jornadaSiguienteCita(citas, (vent || {}).abiertas || []),
+      planDelDia(citas, (vent || {}).abiertas || [])) : null,
     h("div", { class: "section" }, card("Preparación supervisada de formularios",
       st.disponible ? h("div", {},
         h("p", {}, "Forms rellena y verifica cada expediente; la persona revisa y confirma con ENVIAR en Forms. Lo ya recibido o por revisar no se vuelve a preparar."),

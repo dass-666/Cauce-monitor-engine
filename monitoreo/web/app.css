@@ -285,3 +285,5 @@ body.is-offline .view .kpi .value::after { content: " ·"; color: var(--bad); }
 #cola-frase { width: 160px; }
 /* E15 · Jornada: confirmación integrada al finalizar */
 .jornada-confirmar { margin: 10px 0; padding: 12px 14px; border: 1px solid var(--bad, #b42318); border-radius: 10px; background: var(--bad-soft); }
+.jornada-siguiente { display: flex; align-items: center; gap: 14px; justify-content: space-between; margin: 0 0 12px; padding: 12px 16px; border-radius: 10px; background: var(--accent-soft); }
+.jornada-siguiente p { margin: 0; }
