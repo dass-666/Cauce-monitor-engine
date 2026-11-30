@@ -32,6 +32,15 @@ def preparar(eid: int, body: PrepararIn, request: Request, user: CurrentUser = D
         raise HTTPException(e.status, {"codigo": e.codigo, "mensaje": e.mensaje}) from e
 
 
+@router.get("/forms-puesto/cola")
+def cola(ids: str = "", user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
+    try:
+        lista = [int(x) for x in ids.split(",") if x.strip().isdigit()]
+        return pf.cola(db, user, lista)
+    except pf.Negado as e:
+        raise HTTPException(e.status, {"codigo": e.codigo, "mensaje": e.mensaje}) from e
+
+
 @router.post("/expedientes/{eid}/forms-puesto/conciliar")
 def conciliar(eid: int, request: Request, user: CurrentUser = Depends(current_user), db: Database = Depends(get_db)):
     try:

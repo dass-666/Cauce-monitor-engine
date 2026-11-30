@@ -288,3 +288,27 @@ def test_e14_por_etapas_viaja_a_forms_y_el_veredicto_vuelve_sin_valores(lab, for
     # sin la casilla no se pide el recorrido por etapas y no hay veredicto
     r = lab.c.post(f"/api/expedientes/{e['id']}/forms-puesto/preparar", headers=lab.h, json={"perfil": "tramite_lab"})
     assert "por_etapas" not in forms.recibido[-1] and r.json()["veredicto"] is None
+
+
+def test_e15_cola_varios_expedientes_sin_duplicados_y_solo_los_visibles(lab, forms):
+    """Cola de Forms: situación de varios expedientes a la vez, sin escribir en su historial; lo ya recibido o por
+    revisar no se puede volver a preparar desde la cola; un operador solo ve los suyos."""
+    a, b, c = crear(lab), crear(lab), crear(lab)
+    with lab.db.session() as s:
+        refs = {e["id"]: s.get(__import__("monitoreo.models", fromlist=["Expediente"]).Expediente, e["id"]).id_registro_previo for e in (a, b, c)}
+    forms.operaciones = [{"id": "op-a", "estado": "confirmada", "folio": "LAB-1", "situacion": "cerrada", "referencia": refs[a["id"]]},
+                         {"id": "op-b", "estado": "incierta", "situacion": "abierta", "referencia": refs[b["id"]]}]
+    r = lab.c.get("/api/forms-puesto/cola", headers=lab.h, params={"ids": f"{a['id']},{b['id']},{c['id']},999999"})
+    assert r.status_code == 200, r.text
+    d = {x["id"]: x for x in r.json()["expedientes"]}
+    assert set(d) == {a["id"], b["id"], c["id"]}                                 # el inexistente no aparece
+    assert (d[a["id"]]["veredicto"], d[a["id"]]["preparable"], d[a["id"]]["folio"]) == ("RECIBIDO", False, "LAB-1")
+    assert (d[b["id"]]["veredicto"], d[b["id"]]["preparable"]) == ("POR_REVISAR", False)
+    assert (d[c["id"]]["veredicto"], d[c["id"]]["preparable"]) == ("SIN_ENVIO", True)
+    assert refs[a["id"]] not in r.text                                           # la referencia no sale
+    with lab.db.session() as s:
+        ev = s.scalars(select(ExpedienteEvento).where(ExpedienteEvento.tipo == "RESULTADO_FORMULARIO")).all()
+    assert ev == []                                                              # consultar no escribe historial
+    op = next(iter(lab.ops.values()))
+    r = lab.c.get("/api/forms-puesto/cola", headers=op, params={"ids": f"{a['id']},{b['id']},{c['id']}"})
+    assert r.status_code == 200 and r.json()["expedientes"] == []               # no son suyos

@@ -71,8 +71,24 @@ function cauceAbrirForms(forms, ais) {
   return forms.url ? h("p", {}, h("a", { href: forms.url, target: "_blank", rel: "noopener", id: "cauce-abrir-forms" }, "Abrir Forms")) : null;
 }
 
+// E15 · Conexiones en tiempo real (la pantalla se repinta cada 4 s). Lo mide Network Engine; aquí solo se muestra.
+function cauceConexiones(r) {
+  if (!r || !r.interfaces) return h("p", { class: "muted" }, "Sin datos de Network Engine.");
+  if (!r.interfaces.length) return h("p", { class: "muted" }, r.network_engine === "disponible" ? "Network Engine aún no informa interfaces." : "Network Engine no está disponible.");
+  const salud = { SANA: "b-ok", DEGRADADA: "b-warn", "CAÍDA": "b-bad", "SIN MEDIR": "", "SIN VERIFICAR": "b-warn", "RECUPERÁNDOSE": "b-info" };
+  return h("div", { id: "cauce-conexiones" },
+    h("div", { class: "conexiones" }, r.interfaces.map((i) => h("div", { class: "conexion " + (i.disponible ? "on" : "off"), "data-interfaz": i.nombre },
+      h("div", { class: "conexion-cab" }, h("span", { class: "dot " + (i.disponible ? "on" : "off") }), h("b", {}, i.nombre)),
+      h("div", {}, h("span", { class: "badge " + (salud[i.salud] || "") }, i.salud || "—"), " ", i.veredicto || ""),
+      h("div", { class: "muted" }, (i.latencia_ms === null || i.latencia_ms === undefined ? "latencia —" : `latencia ${num(i.latencia_ms, 0)} ms`) +
+        (i.disponibilidad_pct === null || i.disponibilidad_pct === undefined ? "" : ` · ${num(i.disponibilidad_pct, 1)} % disponible`)),
+      h("div", { class: "muted" }, i.medida_hace_s === null || i.medida_hace_s === undefined ? "" : `medida hace ${num(i.medida_hace_s, 0)} s`)))),
+    h("p", { class: "muted" }, (r.origen_datos === "SIMULADO" ? "Datos SIMULADOS de laboratorio. " : "") + "Se actualiza sola. Diagnóstico completo, pérdidas y recuperaciones: ",
+      h("a", { href: "#red" }, "pantalla Red"), "."));
+}
+
 async function viewCauce() {
-  const d = await api("/api/cauce/resumen");
+  const [d, redDet] = await Promise.all([api("/api/cauce/resumen"), api("/api/red").catch(() => null)]);
   if (!d.laboratorio) return h("div", {}, h("h1", {}, "Estado de Cauce"), h("p", { class: "muted" }, "Disponible solo en laboratorio."));
   const red = d.red || {}, forms = d.forms || {}, exp = d.expedientes || {}, ais = d.aislamiento || {}, ops = forms.operaciones;
   const motorRed = (typeof RED_MOTOR !== "undefined" && RED_MOTOR[red.estado]) || ["", red.estado || "—"];
@@ -89,6 +105,10 @@ async function viewCauce() {
         forms.disponible ? `modalidad ${forms.modalidad || "—"} · ${forms.aprobados} perfil(es) aprobado(s)` : (forms.motivo || "")),
       kpi("Expedientes pendientes", h("span", { "data-cauce-activos": exp.activos }, num(exp.activos)),
         exp.por_estado ? Object.entries(exp.por_estado).map(([k, v]) => `${v} ${k}`).join(" · ") : "")),
+    h("div", { class: "section" }, card("Conexiones", cauceConexiones(redDet))),
+    h("div", { class: "section" }, card("Expedientes en Forms",
+      h("p", {}, "Para preparar varios expedientes seguidos desde una sola pantalla: ", h("a", { href: "#cola", id: "cauce-ir-cola" }, h("b", {}, "Cola de Forms")),
+        ". Para fuentes de disponibilidad autorizadas: ", h("a", { href: "#fuentes-web" }, "Páginas observadas"), "."))),
     h("div", { class: "section" }, card("Operaciones inciertas",
       h("p", {}, "Una operación incierta nunca se repite sola ni se convierte en una nueva: la resuelve una persona."),
       table([{ t: "Dónde", f: (r) => h("b", {}, r[0]) }, { t: "Cuántas", num: true, f: (r) => typeof r[1] === "number" ? num(r[1]) : r[1] }, { t: "Cómo se resuelve", f: (r) => r[2] }], [

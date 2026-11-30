@@ -274,6 +274,17 @@ def conciliar(db, eid: int, user, now: datetime, ip: str = "") -> dict:
         ref, codigo = exp.id_registro_previo, exp.codigo
     if not ref:
         raise Negado("SIN_REFERENCIA", "El expediente no tiene «registro previo»: Forms no puede asociar su envío.")
+    out = _resultado(ref, codigo)
+    resumen, veredicto = out["operaciones"], out["veredicto"]
+    with db.session() as s:
+        ex.evento(s, eid, "RESULTADO_FORMULARIO", user.username, now, via="forms_puesto", veredicto=veredicto,
+                  folio=out["folio"], operaciones=[r["operacion"] for r in resumen])
+        security.audit(s, user.username, "forms_puesto_conciliar", codigo, {"veredicto": veredicto, "n": len(resumen)}, ip=ip)
+    return out
+
+
+def _resultado(ref: str, codigo: str) -> dict:
+    """Qué consta en Forms para la referencia de UN expediente (sin escribir nada en Monitor)."""
     # Forms guarda la referencia como HMAC y solo la devuelve al preguntar por ella: se concilia expediente por expediente
     st, d = _pedir("GET", "/api/operaciones?referencia=" + quote(ref, safe=""))
     if st != 200 or not isinstance(d, dict):
@@ -298,10 +309,38 @@ def conciliar(db, eid: int, user, now: datetime, ip: str = "") -> dict:
         veredicto = "NO_RECIBIDO"
     else:
         veredicto = "SIN_ENVIO"
-    out = {"expediente": codigo, "veredicto": veredicto, "folio": confirmadas[0]["folio"] if len(confirmadas) == 1 else None,
-           "operaciones": resumen}
+    return {"expediente": codigo, "veredicto": veredicto, "folio": confirmadas[0]["folio"] if len(confirmadas) == 1 else None,
+            "operaciones": resumen}
+
+
+# ------------------------------------------------------------------------------------------- E15: cola de expedientes
+MAX_COLA = 60
+
+
+def cola(db, user, ids: list[int]) -> dict:
+    """Situación en Forms de VARIOS expedientes a la vez, para la pantalla «Cola de Forms» (solo lectura: no escribe en
+    el historial). Solo los que el usuario puede ver. Un expediente ya recibido, por revisar o duplicado NO se vuelve a
+    preparar desde la cola: es la protección contra duplicados de esta pantalla (Forms, además, bloquea el reenvío)."""
+    if not entorno.lab_enabled():
+        raise Negado("SOLO_LABORATORIO", "La cola de Forms solo existe en el laboratorio.", 403)
+    filas = []
     with db.session() as s:
-        ex.evento(s, eid, "RESULTADO_FORMULARIO", user.username, now, via="forms_puesto", veredicto=veredicto,
-                  folio=out["folio"], operaciones=[r["operacion"] for r in resumen])
-        security.audit(s, user.username, "forms_puesto_conciliar", codigo, {"veredicto": veredicto, "n": len(resumen)}, ip=ip)
-    return out
+        for eid in list(dict.fromkeys(ids))[:MAX_COLA]:
+            exp = s.get(Expediente, eid)
+            if exp is None or not ex.puede_ver(user, exp) or exp.anonimizado_en is not None:
+                continue
+            filas.append((exp.id, exp.codigo, exp.id_registro_previo, exp.estado))
+    out = []
+    for eid, codigo, ref, estado in filas:
+        r = {"id": eid, "codigo": codigo, "estado": estado}
+        if not ref:
+            r.update(veredicto="SIN_REFERENCIA", preparable=False)
+        else:
+            try:
+                v = _resultado(ref, codigo)
+                r.update(veredicto=v["veredicto"], folio=v["folio"])
+            except Negado as e:
+                return {"disponible": False, "motivo": e.mensaje, "expedientes": []}
+            r["preparable"] = v["veredicto"] in ("SIN_ENVIO", "NO_RECIBIDO") and estado in ex.ACTIVOS
+        out.append(r)
+    return {"disponible": True, "expedientes": out}
