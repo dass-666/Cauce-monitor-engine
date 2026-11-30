@@ -103,8 +103,10 @@ Object.assign(BADGE, { EN_ESPERA: "b-info", OPERACION_PREPARADA: "b-warn", CONFI
 const PLAN_NOMBRE = { EN_ESPERA: "En espera", ASIGNADO: "Coincidencia", OPERACION_PREPARADA: "Operación preparada",
   CONFIRMADO: "Cita confirmada", RETIRADO: "Retirado", FIN_JORNADA: "Terminó la jornada" };
 // E15: qué toca hacer con cada expediente del plan (lo ve el operador en Jornada y en Ventanilla)
+// La reservación confirmada manda: el plan se sincroniza con ella en el siguiente ciclo del motor
+const planConfirmado = (e) => e.estado === "CONFIRMADO" || ((e.reservacion || {}).estado === "CONFIRMADA");
 function planSiguiente(e) {
-  if (e.estado === "CONFIRMADO") return `Cita confirmada · folio de cita ${e.folio || (e.reservacion || {}).folio || "—"}`;
+  if (planConfirmado(e)) return `Cita confirmada · folio de cita ${e.folio || (e.reservacion || {}).folio || "—"}`;
   if (e.estado === "OPERACION_PREPARADA") return e.mio ? "Confirmar la cita en Ventanilla (datos manuales, día y confirmación)" : "La atiende otro operador";
   if (e.estado === "ASIGNADO") return e.puede_preparar ? `Preparar la cita del ${e.fecha_asignada} en ${e.sucursal_asignada}` : "Coincidencia lista: la prepara un operador";
   if (e.estado === "EN_ESPERA") return e.devuelto ? `Volvió a la espera (${e.devuelto}): esperar otro día` : "Esperar un día disponible en sus fechas y sucursales";
@@ -190,7 +192,7 @@ function planDelDia(j, abiertas) {
     { t: "", f: (e) => h("div", { class: "actions" },
       e.puede_preparar ? h("button", { class: "btn primary", "data-preparar-plan": e.id, "data-fecha-asignada": e.fecha_asignada,
         onclick: (ev) => { ev.stopPropagation(); prepararDelPlan(e, abiertas, errs); } }, "Preparar cita") : null,
-      e.puede_abrir && e.mio ? h("button", { class: "btn primary", "data-abrir-plan": e.id,
+      e.puede_abrir && e.mio && !planConfirmado(e) ? h("button", { class: "btn primary", "data-abrir-plan": e.id,
         onclick: (ev) => { ev.stopPropagation(); abrirEnAtencion(e.expediente_id, e.atencion_id, abiertas).catch((err) => { errs.textContent = err.message; }); } }, "Continuar") : null,
       j.administrar ? h("button", { class: "btn ghost small", "data-ver-expediente": e.expediente_id,
         onclick: (ev) => { ev.stopPropagation(); showExpediente(e.expediente_id); } }, "Ver expediente") : null) }],

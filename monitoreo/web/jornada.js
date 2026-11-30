@@ -50,10 +50,10 @@ function jornadaConfirmarFin(j) {
 // E15: el siguiente paso del operador con las citas del plan (lo mismo que Ventanilla, sin buscarlo)
 function jornadaSiguienteCita(c, abiertas) {
   const els = (c.plan || {}).elementos || [];
-  const seguir = els.find((e) => e.estado === "OPERACION_PREPARADA" && e.mio);
+  const seguir = els.find((e) => e.estado === "OPERACION_PREPARADA" && e.mio && !planConfirmado(e));
   const preparar = els.find((e) => e.puede_preparar);
   const espera = els.filter((e) => e.estado === "EN_ESPERA").length;
-  const hechas = els.filter((e) => e.estado === "CONFIRMADO").length;
+  const hechas = els.filter(planConfirmado).length;
   let texto, boton = null;
   if (!c.plan) texto = "Todavía no hay plan de citas para hoy" + (c.administrar ? ": créelo abajo con los expedientes listos." : ": lo crea un administrador.");
   else if (seguir) {

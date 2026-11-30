@@ -376,7 +376,7 @@ def _en_forms(trab: dict, ref: str) -> dict:
     rel = trab.get("ultimo_relleno") or {}
     ok = bool(rel.get("ok")) and not prep.get("faltan") and not rel.get("bloqueado")
     return {"en_forms": "PREPARADO" if ok else "CON_DIFERENCIAS", "perfil": prep.get("perfil"),
-            "diferencias": [str(x)[:60] for x in (rel.get("campos_con_diferencias") or [])][:10],
+            "diferencias": [str(x)[:140] for x in (rel.get("campos_con_diferencias") or [])][:10],
             "faltan": [str(x)[:40] for x in (prep.get("faltan") or [])][:10]}
 
 

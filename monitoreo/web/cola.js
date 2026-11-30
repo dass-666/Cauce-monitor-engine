@@ -95,7 +95,8 @@ function colaRevision(c, actual, dif, x) {
       h("h3", {}, `${dif.codigo}: con diferencias, Forms no lo envía`),
       h("p", {}, (d.diferencias || []).length ? "Campos que no quedaron como se esperaba: " + d.diferencias.join(", ") + ". " : "",
         (d.faltan || []).length ? "Faltan datos: " + d.faltan.join(", ") + ". " : "",
-        "Corrija los datos del expediente y vuelva a prepararlo."),
+        (d.diferencias || []).some((x) => /varias etapas/.test(x)) ? "Marque «Varias etapas» (o elija el perfil adecuado) y prepárelo de nuevo."
+          : "Corrija los datos del expediente y vuelva a prepararlo."),
       h("div", { class: "actions" }, h("button", { class: "btn", onclick: () => showExpediente(dif.id) }, "Ver y corregir el expediente")));
   }
   return null;
