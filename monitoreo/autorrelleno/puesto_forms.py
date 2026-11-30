@@ -237,6 +237,8 @@ def preparar(db, eid: int, perfil: str, user, now: datetime, ip: str = "", por_e
         if v == "POR_REVISAR":
             raise Negado("POR_REVISAR", "Hay un envío de este expediente con resultado incierto: revíselo en Forms antes.")
     cuerpo = {"perfil": perfil, "expediente": datos}
+    if ref and "id_registro_previo" not in datos:
+        cuerpo["referencia"] = ref       # E15: para enlazar la operación con el expediente; Forms no la escribe en la página
     if solo_verificar:
         cuerpo["solo_verificar"] = True      # E15 · Ventanilla: Forms comprueba con la página real y no deja nada para enviar
     if por_etapas:

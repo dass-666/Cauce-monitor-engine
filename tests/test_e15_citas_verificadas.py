@@ -35,3 +35,12 @@ def test_la_cola_marca_la_cita_verificada_y_no_la_confunde_con_un_recibido(lab, 
     assert d[a["id"]]["veredicto"] == d[b["id"]]["veredicto"] == "RECIBIDO"      # ninguno se vuelve a preparar
     assert d[a["id"]]["operacion_verificada"] == "op_1" and not d[b["id"]]["operacion_verificada"]
     assert d[a["id"]]["preparable"] is False
+
+def test_preparar_envia_la_referencia_aparte_si_el_perfil_no_la_escribe(lab, forms):  # noqa: F811
+    forms.perfiles["sin_ref"] = dict(forms.perfiles["tramite_lab"], archivo="sin_ref",
+                                     campos=[{"logico": "correo", "ruta": "correo"}])
+    e = crear(lab)
+    ref = lab.c.get(f"/api/expedientes/{e['id']}", headers=lab.h).json()["id_registro_previo"]
+    assert lab.c.post(f"/api/expedientes/{e['id']}/forms-puesto/preparar", headers=lab.h, json={"perfil": "sin_ref"}).status_code == 200
+    enviado = forms.recibido[-1]
+    assert enviado["referencia"] == ref and "id_registro_previo" not in enviado["expediente"]
