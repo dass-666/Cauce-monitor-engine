@@ -1,4 +1,4 @@
-﻿"""E15 · nombre(s) y apellido(s) por separado en el expediente (opcionales)
+"""E15 · nombre(s) y apellido(s) por separado en el expediente (opcionales)
 
 - expedientes.nombres, expedientes.apellidos: NULL en los expedientes existentes, que siguen funcionando con «nombre»
   (nombre completo). Cuando se registran, «nombre» es su unión y la huella de duplicado no cambia.
