@@ -155,7 +155,8 @@ function fwAsistente() {
       try {
         await api("/api/fuentes-web", { method: "POST", body: cuerpo });
         toast("Página guardada: el observador ya la está mirando", 4000);
-        S.fwa = { paso: 1, datos: null, cand: 0 }; refresh(true, true);
+        // el formulario del asistente ya no tiene nada pendiente: la lista debe volver a repintarse sola (estado, lecturas)
+        S.fwa = { paso: 1, datos: null, cand: 0 }; S.dirty = false; refresh(true, true);
       } catch (e) { errs.textContent = e.message; }
     });
     const editar = h("button", { type: "button", class: "btn ghost small", id: "fwa-avanzado", onclick: () => {
