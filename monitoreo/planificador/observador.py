@@ -348,7 +348,8 @@ class ObservadorWeb(Observador):
         self.script = fw.SCRIPT_WEB
         self.permitidas = fw.sucursales_de(c)
         self.cfg = {"url": c.url, "perfil": c.perfil, "sucursal": c.sucursal if c.sucursal != "*" else None,
-                    "estrategia": c.estrategia, "intervalo_visual_ms": c.intervalo_visual_ms, "evidencia_dir": evidencia_dir}
+                    "estrategia": c.estrategia, "intervalo_visual_ms": c.intervalo_visual_ms, "evidencia_dir": evidencia_dir,
+                    "zona_operacion": fw.zona_operacion()}
         self.stats["fuera_de_fuente"] = 0
 
     def _procesar(self, obs: dict) -> None:

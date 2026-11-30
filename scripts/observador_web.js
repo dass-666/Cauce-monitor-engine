@@ -61,6 +61,34 @@ function bloquear(detalle) {
 function extraerEnPagina(p) {
   const norm = (s) => (s == null ? "" : String(s)).replace(/\s+/g, " ").trim();
   const clave = (s) => norm(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  // E15 · fechas con el mes en letra, en español o inglés («1 de diciembre de 2026», «December 1, 2026», «lun. 1 dic.
+  // 2026»). El año es obligatorio: no se adivina. (Misma función que en analizarEnPagina: corre dentro de la página.)
+  const fechaTexto = (v) => {
+    const MES = { enero: 1, ene: 1, january: 1, jan: 1, febrero: 2, feb: 2, february: 2, marzo: 3, mar: 3, march: 3,
+      abril: 4, abr: 4, april: 4, apr: 4, mayo: 5, may: 5, junio: 6, jun: 6, june: 6, julio: 7, jul: 7, july: 7,
+      agosto: 8, ago: 8, august: 8, aug: 8, septiembre: 9, setiembre: 9, sep: 9, sept: 9, set: 9, september: 9,
+      octubre: 10, oct: 10, october: 10, noviembre: 11, nov: 11, november: 11, diciembre: 12, dic: 12, december: 12, dec: 12 };
+    const t = clave(v).replace(/[.,]/g, " ").replace(/\b(\d{1,2})(st|nd|rd|th|º|°|o)\b/g, "$1").replace(/\bde(l)?\b/g, " ")
+      .replace(/\s+/g, " ").trim().split(" ").filter((w) => !/^(lunes|martes|miercoles|jueves|viernes|sabado|domingo|lun|mie|jue|vie|sab|dom|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)$/.test(w));
+    const mes = (w) => MES[w];
+    let r = null;
+    for (let i = 0; i + 2 < t.length + 0 && !r; i++) {
+      const [a, b, c] = [t[i], t[i + 1], t[i + 2]];
+      if (/^\d{1,2}$/.test(a) && mes(b) && /^\d{4}$/.test(c)) r = [c, mes(b), a];          // 1 diciembre 2026
+      else if (mes(a) && /^\d{1,2}$/.test(b) && /^\d{4}$/.test(c)) r = [c, mes(a), b];     // December 1 2026
+      else if (/^\d{4}$/.test(a) && mes(b) && /^\d{1,2}$/.test(c)) r = [a, mes(b), c];     // 2026 dic 1
+    }
+    return r;
+  };
+  // E15: «2:00 pm», «14:00», «2.00 p. m.» → «14:00»; sin hora reconocible, null
+  const hora24 = (v) => {
+    const m = String(v || "").toLowerCase().match(/(\d{1,2})[:.](\d{2})\s*(a\.?\s?m\.?|p\.?\s?m\.?)?/);
+    if (!m) return null;
+    let h = +m[1]; const mi = +m[2], ap = m[3] ? m[3].replace(/[^ap]/g, "") : "";
+    if (mi > 59 || h > 23 || (ap && (h < 1 || h > 12))) return null;
+    if (ap === "p" && h < 12) h += 12; else if (ap === "a" && h === 12) h = 0;
+    return String(h).padStart(2, "0") + ":" + String(mi).padStart(2, "0");
+  };
   const ign = p.ignorar || [];
   const enRuido = (el) => ign.some((s) => el.closest && el.closest(s));
   const leer = (item, r) => {
@@ -83,6 +111,7 @@ function extraerEnPagina(p) {
     else if (fmt === "DD/MM/AAAA" && (m = v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/))) [d, mo, y] = [m[1], m[2], m[3]];
     else if (fmt === "DD-MM-AAAA" && (m = v.match(/^(\d{1,2})-(\d{1,2})-(\d{4})$/))) [d, mo, y] = [m[1], m[2], m[3]];
     else if (fmt === "AAAA/MM/DD" && (m = v.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/))) [y, mo, d] = [m[1], m[2], m[3]];
+    else if (fmt === "TEXTO" && (m = fechaTexto(v))) [y, mo, d] = m;
     else return null;
     const iso = `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
     const t = new Date(iso + "T00:00:00Z");
@@ -97,7 +126,7 @@ function extraerEnPagina(p) {
   // muestras: lo que se LEYÓ en los elementos no reconocidos (solo el valor del campo que falló, corto), para que
   // quien escribe el perfil vea por qué; solo se emite en la vista previa (una_vez)
   const nore = (motivo, leido) => { no.push(motivo); if (muestras.length < 8) muestras.push({ motivo, leido: (leido || "").slice(0, 80) }); };
-  for (const it of zona.querySelectorAll(p.elemento)) {
+  for (const [indice, it] of [...zona.querySelectorAll(p.elemento)].entries()) {
     if (enRuido(it)) continue;
     const fechaLeida = leer(it, p.fecha);
     const fecha = fechaIso(fechaLeida, p.fecha.formato || "ISO");
@@ -106,6 +135,17 @@ function extraerEnPagina(p) {
     if (p.estado) {
       const leido = leer(it, p.estado), e = clave(leido);
       estado = disp.includes(e) ? "DISPONIBLE" : nodisp.includes(e) ? "AGOTADO" : null;
+      // E15 · calendarios: la disponibilidad va en las CLASES del día (p. ej. «flatpickr-disabled», «prevMonthDay») o en
+      // aria-disabled. Un día visible NO es un día disponible: cuenta como no disponible si lleva cualquier marca de la
+      // lista «sin lugares» o está deshabilitado; como disponible solo si lleva una marca de «disponible» o si la lista de
+      // disponibles tiene «*» (todo día visible sin marca de no disponible).
+      if (!estado && p.estado.atributo === "class") {
+        const el = p.estado.selector ? it.querySelector(p.estado.selector) : it;
+        const toks = el ? [...el.classList].map(clave) : [];
+        const deshabilitado = !!el && (el.getAttribute("aria-disabled") === "true" || el.hasAttribute("disabled"));
+        estado = deshabilitado || toks.some((t) => nodisp.includes(t)) ? "AGOTADO"
+          : toks.some((t) => disp.includes(t)) || disp.includes("*") ? "DISPONIBLE" : null;
+      }
       if (!estado) { nore("estado", leido); continue; }
     }
     let sucursal = null;
@@ -116,10 +156,54 @@ function extraerEnPagina(p) {
     }
     let libres = null;
     if (p.libres) { const n = parseInt(leer(it, p.libres), 10); libres = isNaN(n) ? null : n; }
-    const hora = p.hora ? leer(it, p.hora) : null;
-    items.push({ fecha, estado, sucursal, libres, hora, html: it.outerHTML.slice(0, 300) });
+    const hora = p.hora ? (hora24(leer(it, p.hora)) || leer(it, p.hora)) : null;
+    const seleccionado = !!(p.horario && p.horario.seleccionado && it.matches(p.horario.seleccionado));
+    items.push({ fecha, estado, sucursal, libres, hora, seleccionado, indice, html: it.outerHTML.slice(0, 300) });
   }
-  return { zona: true, items, no, muestras, total: zona.querySelectorAll(p.elemento).length };
+  // E15 · horas que dependen de la fecha: la página enseña las horas del día ELEGIDO en otra zona. Se asignan a ese día
+  // (y solo si es un día disponible). Sin día elegido, no se atribuyen a ninguno.
+  let horasDelDia = null;
+  if (p.horario) {
+    const sel = items.filter((x) => x.seleccionado);
+    const hz = document.querySelector(p.horario.zona);
+    if (sel.length === 1 && hz) {
+      const hs = [];
+      for (const h of hz.querySelectorAll(p.horario.elemento)) {
+        if (h.getClientRects().length === 0 || h.disabled || h.getAttribute("aria-disabled") === "true") continue;
+        const v = hora24(leer(h, p.horario.hora || {}));
+        if (v) hs.push(v);
+      }
+      horasDelDia = { fecha: sel[0].fecha, horas: [...new Set(hs)] };
+      if (sel[0].estado === "DISPONIBLE") for (const h of horasDelDia.horas) items.push({ ...sel[0], hora: h, seleccionado: false });
+    }
+  }
+  // zona horaria en la que la página ESCRIBE las horas: declarada en el perfil o leída de un control de la página
+  let tz = null;
+  if (p.zona_horaria) {
+    if (p.zona_horaria.startsWith("@")) { const el = document.querySelector(p.zona_horaria.slice(1)); tz = el ? norm(el.value || el.textContent) : null; }
+    else tz = p.zona_horaria;
+  }
+  return { zona: true, items, no, muestras, total: zona.querySelectorAll(p.elemento).length, horas_del_dia: horasDelDia, tz };
+}
+
+// E15 · zonas horarias: la hora que la página escribe (en `desde`) se lleva a la zona de operación de Monitor (`hacia`).
+// Puede cambiar el día (01:00 en Madrid el 1-dic son las 18:00 del 30-nov en Ciudad de México): se devuelve fecha y hora.
+function enZona(fecha, hhmm, desde, hacia) {
+  if (!desde || !hacia || desde === hacia) return { fecha, hora: hhmm };
+  const off = (tz, ms) => {                       // minutos de diferencia entre la hora de `tz` y UTC en ese instante
+    const f = new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit",
+      day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(new Date(ms));
+    const g = (t) => +f.find((x) => x.type === t).value;
+    return (Date.UTC(g("year"), g("month") - 1, g("day"), g("hour"), g("minute")) - ms) / 60000;
+  };
+  try {
+    const [y, mo, d] = fecha.split("-").map(Number), [h, mi] = hhmm.split(":").map(Number);
+    const local = Date.UTC(y, mo - 1, d, h, mi);
+    let utc = local - off(desde, local) * 60000;
+    utc = local - off(desde, utc) * 60000;          // segunda pasada: cambio de horario de verano
+    const o = off(hacia, utc), t = new Date(utc + o * 60000);
+    return { fecha: t.toISOString().slice(0, 10), hora: t.toISOString().slice(11, 16) };
+  } catch (_) { return null; }                    // zona desconocida: no se convierte ni se inventa
 }
 
 function agrupar(items) {
@@ -149,7 +233,19 @@ async function leerDias() {
   const r = await page.evaluate(extraerEnPagina, P);
   stats.extracciones++;
   stats.no_reconocidos = r.no.length;
-  return { zona: r.zona, dias: agrupar(r.items), no: r.no, muestras: r.muestras, total: r.total };
+  // E15: horas en la zona de operación de Monitor (la de la página, declarada o leída, se convierte)
+  const hacia = cfg.zona_operacion || Intl.DateTimeFormat().resolvedOptions().timeZone || null;
+  let aviso_tz = null;
+  if (r.tz && hacia && r.tz !== hacia) {
+    for (const it of r.items) {
+      if (!it.hora || !/^\d{1,2}:\d{2}$/.test(it.hora)) continue;
+      const c = enZona(it.fecha, it.hora.padStart(5, "0"), r.tz, hacia);
+      if (c) { it.fecha = c.fecha; it.hora = c.hora; } else aviso_tz = `zona horaria desconocida: ${r.tz}`;
+    }
+  }
+  stats.zona_pagina = r.tz || null;
+  return { zona: r.zona, dias: agrupar(r.items), no: r.no, muestras: r.muestras, total: r.total,
+           horas_del_dia: r.horas_del_dia, tz: { pagina: r.tz || null, operacion: hacia, aviso: aviso_tz } };
 }
 
 async function controlPresente() {
@@ -181,7 +277,9 @@ function analizarEnPagina() {
   const FECHAS = [["DD/MM/AAAA", /(\d{1,2}\/\d{1,2}\/\d{4})/], ["ISO", /(\d{4}-\d{2}-\d{2})/], ["DD-MM-AAAA", /(\d{1,2}-\d{1,2}-\d{4})/],
     ["AAAA/MM/DD", /(\d{4}\/\d{1,2}\/\d{1,2})/]];
   const esc = (s) => (window.CSS && CSS.escape ? CSS.escape(s) : s.replace(/[^a-zA-Z0-9_-]/g, "\\$&"));
-  const firma = (el) => el.tagName.toLowerCase() + [...el.classList].sort().map((c) => "." + c).join("");
+  // E15: la firma de «elemento que se repite» es la etiqueta y la clase BASE (la primera): las clases de estado («selected»,
+  // «disabled», «today») no deben separar un día de sus hermanos
+  const firma = (el) => el.tagName.toLowerCase() + (el.classList.length ? "." + el.classList[0] : "");
   const selElem = (el) => {
     if (el.classList.length) return "." + esc(el.classList[0]);
     const d = [...el.attributes].find((a) => a.name.startsWith("data-"));
@@ -196,16 +294,41 @@ function analizarEnPagina() {
     if (el.classList.length && document.querySelectorAll("." + esc(el.classList[0])).length === 1) return "." + esc(el.classList[0]);
     return null;
   };
-  // 1. dónde hay fechas: en el texto propio de un elemento o en un atributo
+  // E15 · fechas con el mes en letra (es/en), misma función que extraerEnPagina
+  const clave = (s) => norm(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  const fechaTexto = (v) => {
+    const MES = { enero: 1, ene: 1, january: 1, jan: 1, febrero: 2, feb: 2, february: 2, marzo: 3, mar: 3, march: 3,
+      abril: 4, abr: 4, april: 4, apr: 4, mayo: 5, may: 5, junio: 6, jun: 6, june: 6, julio: 7, jul: 7, july: 7,
+      agosto: 8, ago: 8, august: 8, aug: 8, septiembre: 9, setiembre: 9, sep: 9, sept: 9, set: 9, september: 9,
+      octubre: 10, oct: 10, october: 10, noviembre: 11, nov: 11, november: 11, diciembre: 12, dic: 12, december: 12, dec: 12 };
+    const t = clave(v).replace(/[.,]/g, " ").replace(/\b(\d{1,2})(st|nd|rd|th|º|°|o)\b/g, "$1").replace(/\bde(l)?\b/g, " ")
+      .replace(/\s+/g, " ").trim().split(" ").filter((w) => !/^(lunes|martes|miercoles|jueves|viernes|sabado|domingo|lun|mie|jue|vie|sab|dom|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)$/.test(w));
+    const mes = (w) => MES[w];
+    let r = null;
+    for (let i = 0; i + 2 < t.length + 0 && !r; i++) {
+      const [a, b, c] = [t[i], t[i + 1], t[i + 2]];
+      if (/^\d{1,2}$/.test(a) && mes(b) && /^\d{4}$/.test(c)) r = [c, mes(b), a];
+      else if (mes(a) && /^\d{1,2}$/.test(b) && /^\d{4}$/.test(c)) r = [c, mes(a), b];
+      else if (/^\d{4}$/.test(a) && mes(b) && /^\d{1,2}$/.test(c)) r = [a, mes(b), c];
+    }
+    return r;
+  };
+  // 1. dónde hay fechas: en el texto propio de un elemento o en un atributo (data-*, aria-label, title, datetime)
   const hallazgos = [];
   for (const el of document.body.querySelectorAll("*")) {
     if (["SCRIPT", "STYLE", "NOSCRIPT"].includes(el.tagName)) continue;
     const propio = norm([...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(" "));
+    let visto = false;
     for (const [fmt, re] of FECHAS) {
-      if (propio && re.test(propio) && !el.querySelector("*:not(br)") ) { hallazgos.push({ el, fmt, re, atributo: null }); break; }
+      if (propio && re.test(propio) && !el.querySelector("*:not(br)") ) { hallazgos.push({ el, fmt, re, atributo: null }); visto = true; break; }
+    }
+    if (!visto && propio && propio.length <= 60 && !el.querySelector("*:not(br)") && fechaTexto(propio)) {
+      hallazgos.push({ el, fmt: "TEXTO", re: null, atributo: null }); visto = true;
     }
     for (const a of el.attributes) {
-      if (a.name.startsWith("data-") && /^\d{4}-\d{2}-\d{2}$/.test(a.value)) { hallazgos.push({ el, fmt: "ISO", re: FECHAS[1][1], atributo: a.name }); break; }
+      if (visto) break;
+      if ((a.name.startsWith("data-") || a.name === "datetime") && /^\d{4}-\d{2}-\d{2}/.test(a.value)) { hallazgos.push({ el, fmt: "ISO", re: FECHAS[1][1], atributo: a.name }); break; }
+      if (["aria-label", "title", "data-date", "data-day"].includes(a.name) && a.value.length <= 80 && fechaTexto(a.value)) { hallazgos.push({ el, fmt: "TEXTO", re: null, atributo: a.name }); break; }
     }
   }
   // 2. el elemento que se repite: el antepasado cuyos hermanos comparten firma
@@ -232,8 +355,9 @@ function analizarEnPagina() {
     const items = [...g.items], hz = g.fechas[0], it0 = items[0];
     const relativo = (el, item) => el === item ? null : selElem(el);
     const perfil = { zona: g.zona, elemento: g.elemento, estabilidad_ms: 800 };
-    perfil.fecha = hz.atributo ? { atributo: hz.atributo, formato: "ISO" }
-      : { selector: relativo(hz.el, it0.contains(hz.el) ? it0 : hz.el), patron: hz.re.source, formato: hz.fmt };
+    const selF = relativo(hz.el, it0.contains(hz.el) ? it0 : hz.el);
+    perfil.fecha = hz.atributo ? { selector: selF, atributo: hz.atributo, formato: hz.fmt }
+      : hz.re ? { selector: selF, patron: hz.re.source, formato: hz.fmt } : { selector: selF, formato: "TEXTO" };
     if (!perfil.fecha.selector) delete perfil.fecha.selector;
     const usados = new Set([perfil.fecha.selector]);
     // hijos con su texto en cada elemento, agrupados por selector relativo
@@ -262,10 +386,50 @@ function analizarEnPagina() {
       if (!estado && d.length <= 8 && d.some((x) => VOC_SI.test(x) || VOC_NO.test(x))) estado = { atributo: n, valores: d };
       else if (!libres && v.every((x) => /^\d+$/.test(x))) libres = { atributo: n };
     }
-    const clas = (v) => VOC_NO.test(v) ? "no_disponible" : VOC_SI.test(v) ? "disponible" : "";
-    return { zona: g.zona, elemento: g.elemento, elementos: items.length, perfil,
+    // E15 · calendarios: si ningún texto dice la disponibilidad, se mira lo que DISTINGUE a unos días de otros en sus
+    // clases (y aria-disabled). Un día visible no es un día disponible: las marcas de «no disponible» (deshabilitado,
+    // pasado, de otro mes, ocupado…) se proponen como tales y el resto de días visibles queda como «*» (disponible), para
+    // que una persona lo confirme.
+    const TOK_NO = /disabled|unavailable|inactive|past|booked|full|closed|blocked|prev.?month|next.?month|other.?month|outside|locked|agotad|ocupad|deshabilit|no.?disp|not.?avail|otro.?mes|fuera|pasad|bloquead|cerrad|lleno/i;
+    if (!estado) {
+      const comunes = items.map((x) => new Set([...x.classList].map(clave))).reduce((a, s) => new Set([...a].filter((t) => s.has(t))));
+      const distintivos = distintos(items.flatMap((x) => [...x.classList].map(clave).filter((t) => !comunes.has(t))));
+      const conAria = items.some((x) => x.getAttribute("aria-disabled") === "true");
+      if (distintivos.length && distintivos.length <= 12) {
+        estado = { atributo: "class", valores: [...distintivos, "*"] };
+        estado.clasificar = (v) => v === "*" ? "disponible" : TOK_NO.test(v) ? "no_disponible" : "";
+      } else if (conAria) {
+        estado = { atributo: "class", valores: ["*"] };
+        estado.clasificar = () => "disponible";
+      }
+    }
+    // E15 · horas que dependen del día: un grupo de botones/elementos con «HH:MM» FUERA del calendario y un día marcado
+    // como elegido («selected», «active», aria-selected/aria-pressed)
+    let horario = null;
+    const elegido = items.find((x) => /(^|\s)(selected|active|is-selected|current)(\s|$)/i.test(x.className || "")
+      || x.getAttribute("aria-selected") === "true" || x.getAttribute("aria-pressed") === "true");
+    const zonaCal = document.querySelector(g.zona);
+    const botonesHora = [...document.querySelectorAll("button, a, li, span, div")].filter((b) => !b.querySelector("*:not(br)")
+      && /^\s*\d{1,2}:\d{2}\s*(am|pm)?\s*$/i.test(b.textContent) && !(zonaCal && zonaCal.contains(b)) && b.getClientRects().length);
+    if (botonesHora.length >= 1) {
+      let zh = botonesHora[0].parentElement, zhs = null;
+      while (zh && zh !== document.body && !(zhs = selZona(zh))) zh = zh.parentElement;
+      if (zhs) {
+        const tok = elegido ? ([...elegido.classList].find((c) => /^(selected|active|is-selected|current)$/i.test(c))) : null;
+        horario = { zona: zhs, elemento: botonesHora[0].tagName.toLowerCase(),
+          seleccionado: tok ? "." + esc(tok) : elegido && elegido.getAttribute("aria-selected") === "true" ? "[aria-selected=true]" : null,
+          ejemplos: distintos(botonesHora.map((b) => norm(b.textContent))).slice(0, 6), recorrer: 0 };
+      }
+    }
+    // zona horaria visible en la página (un desplegable de zonas con una IANA elegida)
+    let zonaHoraria = null;
+    for (const s of document.querySelectorAll("select")) {
+      if (/^[A-Za-z]+\/[A-Za-z_]+/.test(s.value || "") && s.options.length > 20) { zonaHoraria = (s.id ? "@#" + esc(s.id) : null); break; }
+    }
+    const clas = (v) => (estado && estado.clasificar) ? estado.clasificar(v) : VOC_NO.test(v) ? "no_disponible" : VOC_SI.test(v) ? "disponible" : "";
+    return { zona: g.zona, elemento: g.elemento, elementos: items.length, perfil, horario, zona_horaria: zonaHoraria,
       fecha: { ...perfil.fecha, ejemplos: g.fechas.slice(0, 3).map((x) => norm(x.atributo ? x.el.getAttribute(x.atributo) : x.el.textContent).slice(0, 60)) },
-      estado: estado ? { ...estado, valores: estado.valores.map((v) => ({ texto: v.slice(0, 60), propuesta: clas(v) })) } : null,
+      estado: estado ? { ...(({ clasificar, ...e }) => e)(estado), valores: estado.valores.map((v) => ({ texto: v.slice(0, 60), propuesta: clas(v) })) } : null,
       libres, hora, ubicacion: ubic ? { selector: ubic.selector, valores: ubic.valores.slice(0, 30).map((v) => v.slice(0, 80)) } : null,
       // todo lo que hay dentro del elemento, para que la persona corrija una asignación eligiendo (sin escribir selectores)
       campos: [...[...campos.values()].map((c) => ({ selector: c.selector, ejemplos: distintos(c.valores).slice(0, 4).map((v) => v.slice(0, 50)),
@@ -284,9 +448,14 @@ async function analizarPagina() {
   let c = await controlPresente();
   if (c) { bloquear(`la página pide un control de acceso (${c})`); return; }
   // el contenido puede cargarse por JavaScript: se espera (máx. 10 s) a que aparezca alguna fecha
-  await page.waitForFunction(() => /\d{1,2}\/\d{1,2}\/\d{4}|\d{4}-\d{2}-\d{2}/.test(document.body.innerText)
-    || !!document.querySelector("[data-dia],[data-fecha]"), null, { timeout: 10000 }).catch(() => {});
-  await new Promise((r2) => setTimeout(r2, 800));
+  // E15: también calendarios que se pintan por JavaScript con el mes en letra (texto o aria-label)
+  await page.waitForFunction(() => {
+    const MES = /\b(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre|january|february|march|april|may|june|july|august|september|october|november|december)\b/i;
+    return /\d{1,2}\/\d{1,2}\/\d{4}|\d{4}-\d{2}-\d{2}/.test(document.body.innerText)
+      || !!document.querySelector("[data-dia],[data-fecha],[data-date],time[datetime]")
+      || [...document.querySelectorAll("[aria-label]")].some((e) => MES.test(e.getAttribute("aria-label")) && /\d{4}/.test(e.getAttribute("aria-label")));
+  }, null, { timeout: 10000 }).catch(() => {});
+  await new Promise((r2) => setTimeout(r2, 1500));          // los días y las horas se completan por peticiones de la página
   c = await controlPresente();
   if (c) { bloquear(`la página pide un control de acceso (${c})`); return; }
   const a = await page.evaluate(analizarEnPagina);
@@ -306,12 +475,35 @@ async function abrirSinCandado() {
     await page.waitForSelector(P.zona, { timeout: 15000 });
     await instalarDom();
     await new Promise((r) => setTimeout(r, Math.max(300, estabilidad)));   // que el contenido cargado por JS se asiente
-    const { dias, no, muestras, total } = await leerDias();
+    let { dias, no, muestras, total, horas_del_dia, tz } = await leerDias();
+    // E15 · vista previa con «recorrer»: pulsa (solo ratón, sin escribir; observar sigue sin enviar nada) hasta N días
+    // DISPONIBLES para leer las horas de cada uno, con pausa entre pulsaciones. Ante un control de acceso se detiene.
+    // La observación continua no recorre: solo lee las horas del día que la página tiene elegido.
+    const recorridos = [];
+    if (cfg.una_vez && P.horario && P.horario.recorrer > 0) {
+      const r0 = await page.evaluate(extraerEnPagina, P);
+      const objetivo = [...new Map(r0.items.filter((x) => x.estado === "DISPONIBLE" && !x.hora).map((x) => [x.fecha, x])).values()]
+        .slice(0, Math.min(10, P.horario.recorrer));
+      for (const it of objetivo) {
+        if (await controlPresente()) { bloquear("la página pide un control de acceso"); break; }
+        try {
+          await page.locator(`${P.zona} ${P.elemento}`).nth(it.indice).click({ timeout: 5000 });
+          await new Promise((res) => setTimeout(res, Math.max(1500, estabilidad)));
+          const r = await leerDias();
+          recorridos.push(r.horas_del_dia ? { fecha: r.horas_del_dia.fecha, horas: r.horas_del_dia.horas } : { fecha: it.fecha, horas: null });
+          for (const [k, d] of r.dias) {
+            const prev = dias.get(k);
+            if (prev && d.horas.length) { prev.horas = [...new Set([...prev.horas, ...d.horas])].sort(); prev.firma = `${prev.estado}|${prev.libres}|${prev.horas.join(",")}`; }
+            else if (!prev) dias.set(k, d);
+          }
+        } catch (e) { recorridos.push({ fecha: it.fecha, horas: null, error: String(e.message || e).split("\n")[0].slice(0, 120) }); }
+      }
+    }
     confirmados = dias;
     const t = Date.now();
     emit({ tipo: "INICIAL", estrategia: "dom", ts_ms: t, elementos: [...dias.values()].length, no_reconocidos: no,
            celdas: [...dias.values()].map(({ sucursal, fecha, estado, libres, horas }) => ({ sucursal, fecha, estado, libres, horas })),
-           ...(cfg.una_vez ? { muestras, encontrados: total } : {}) });
+           ...(cfg.una_vez ? { muestras, encontrados: total, horas_del_dia, zona_horaria: tz, recorridos } : {}) });
     if (usaVisual) visualPrevio = (await capturaZona(null).catch(() => null) || {}).sha || null;
     estadoVista = null;
     vista("ACTIVA");
@@ -415,7 +607,11 @@ async function cicloSondeo() {     // respaldo: relectura periódica por si una 
 (async () => {
   browser = await chromium.launch();
   browser.on("disconnected", () => { if (!salir) { emit({ tipo: "ERROR", mensaje: "el navegador se cerró", ts_ms: Date.now() }); process.exit(2); } });
-  ctx = await browser.newContext({ viewport: { width: 1000, height: 900 }, deviceScaleFactor: 1 });
+  // E15: el navegador del observador vive en la zona horaria de operación de Monitor (las páginas que pintan las horas
+  // en la zona del navegador las pintan así en la de Monitor, no en la del equipo por accidente)
+  let tzOk = cfg.zona_operacion || undefined;
+  try { if (tzOk) new Intl.DateTimeFormat("en-US", { timeZone: tzOk }); } catch (_) { tzOk = undefined; }
+  ctx = await browser.newContext({ viewport: { width: 1000, height: 900 }, deviceScaleFactor: 1, timezoneId: tzOk });
   page = await ctx.newPage();
   // Observar no envía nada: toda navegación que no sea GET (envío de formulario) se aborta.
   await page.route("**/*", (route) => {

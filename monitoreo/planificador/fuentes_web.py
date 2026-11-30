@@ -52,7 +52,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_WEB = ROOT / "scripts" / "observador_web.js"
 VARIABLE_HOSTS = "MONITOREO_OBSERVADOR_HOSTS"
 PREFIJO = "web|"
-FORMATOS = ("ISO", "DD/MM/AAAA", "DD-MM-AAAA", "AAAA/MM/DD")
+FORMATOS = ("ISO", "DD/MM/AAAA", "DD-MM-AAAA", "AAAA/MM/DD", "TEXTO")     # TEXTO (E15): mes en letra, es/en
 _NOMBRE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,40}$")
 _SUCURSAL = re.compile(r"^[A-Z0-9][A-Z0-9_-]{0,31}$")
 _TRAMITE = re.compile(r"^[a-z0-9_]{1,32}$")
@@ -120,7 +120,7 @@ def validar_perfil(p, sucursal_fija: str | None) -> dict:
     if not isinstance(p, dict):
         raise FuenteInvalida("perfil", "debe ser un objeto")
     desconocidas = set(p) - {"zona", "elemento", "fecha", "estado", "libres", "hora", "ubicacion", "ubicaciones",
-                             "ignorar", "estabilidad_ms", "sesion_perdida", "nota"}
+                             "ignorar", "estabilidad_ms", "sesion_perdida", "nota", "horario", "zona_horaria"}
     if desconocidas:
         raise FuenteInvalida("perfil", f"claves desconocidas: {', '.join(sorted(desconocidas))}")
     out = {"zona": _texto(p.get("zona"), "perfil.zona"), "elemento": _texto(p.get("elemento"), "perfil.elemento")}
@@ -159,7 +159,40 @@ def validar_perfil(p, sucursal_fija: str | None) -> dict:
     out["estabilidad_ms"] = est
     if p.get("sesion_perdida"):
         out["sesion_perdida"] = _texto(p["sesion_perdida"], "perfil.sesion_perdida")
+    # E15 · horas que dependen del día elegido, en otra zona de la página
+    if p.get("horario") is not None:
+        h = p["horario"]
+        if not isinstance(h, dict) or set(h) - {"zona", "elemento", "hora", "seleccionado", "recorrer", "ejemplos"}:
+            raise FuenteInvalida("perfil.horario", "claves: zona, elemento, hora, seleccionado, recorrer")
+        rec = h.get("recorrer", 0)
+        if not isinstance(rec, int) or not 0 <= rec <= 10:
+            raise FuenteInvalida("perfil.horario.recorrer", "entre 0 y 10 días (solo en la vista previa)")
+        out["horario"] = {"zona": _texto(h.get("zona"), "perfil.horario.zona"),
+                          "elemento": _texto(h.get("elemento"), "perfil.horario.elemento"),
+                          "seleccionado": _texto(h.get("seleccionado"), "perfil.horario.seleccionado", obligatorio=False),
+                          "recorrer": rec}
+        if h.get("hora") is not None:
+            out["horario"]["hora"] = _regla(h["hora"], "perfil.horario.hora")
+        if not out["horario"]["seleccionado"]:
+            raise FuenteInvalida("perfil.horario.seleccionado", "falta cómo se reconoce el día elegido (p. ej. .selected)")
+    # E15 · zona horaria en la que la página escribe las horas: IANA o «@selector» de un control de la página
+    if p.get("zona_horaria"):
+        z = _texto(p["zona_horaria"], "perfil.zona_horaria", 120)
+        if not z.startswith("@"):
+            from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+            try:
+                ZoneInfo(z)
+            except (ZoneInfoNotFoundError, ValueError):
+                raise FuenteInvalida("perfil.zona_horaria", f"zona horaria desconocida: {z}") from None
+        out["zona_horaria"] = z
     return out
+
+
+def zona_operacion() -> str | None:
+    """Zona IANA en la que opera Monitor (MONITOREO_ZONA_HORARIA); None = la del equipo (la decide el navegador)."""
+    from ..captura import zona
+    n = zona.nombre()
+    return None if n == "local" else n
 
 
 def _hosts_permitidos(env=None) -> set[str]:
@@ -312,7 +345,8 @@ def probar(d: dict, timeout_s: float = 40.0) -> dict:
     v = validar(d, solo_lectura=True)          # vista previa: una lectura, sin guardar (página pública que lo admita)
     if shutil.which("node") is None:
         raise RuntimeError("Node.js no está disponible: el observador necesita Node + Playwright")
-    cfg = {"url": v["url"], "perfil": v["perfil"], "sucursal": v["sucursal"], "estrategia": "dom", "una_vez": True}
+    cfg = {"url": v["url"], "perfil": v["perfil"], "sucursal": v["sucursal"], "estrategia": "dom", "una_vez": True,
+           "zona_operacion": zona_operacion()}
     fd, ruta = tempfile.mkstemp(prefix="fuente-web-", suffix=".json")
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(cfg, f)
@@ -328,6 +362,8 @@ def probar(d: dict, timeout_s: float = 40.0) -> dict:
     return {"fuente": v["nombre"], "url": v["url"], "dias": (ini or {}).get("celdas", []),
             "elementos": (ini or {}).get("elementos"), "no_reconocidos": (ini or {}).get("no_reconocidos", []),
             "muestras_no_reconocidas": (ini or {}).get("muestras", []), "encontrados": (ini or {}).get("encontrados"),
+            "horas_del_dia": (ini or {}).get("horas_del_dia"), "zona_horaria": (ini or {}).get("zona_horaria"),
+            "recorridos": (ini or {}).get("recorridos") or [],
             "vista": vistas[-1] if vistas else None, "errores": errores[:3]}
 
 
@@ -339,7 +375,7 @@ def analizar(url: str, autorizacion=None, timeout_s: float = 45.0) -> dict:
     validar_url(url, autorizacion, solo_lectura=True)
     if shutil.which("node") is None:
         raise RuntimeError("Node.js no está disponible: el analizador necesita Node + Playwright")
-    cfg = {"url": url, "analizar": True, "una_vez": True, "estrategia": "dom"}
+    cfg = {"url": url, "analizar": True, "una_vez": True, "estrategia": "dom", "zona_operacion": zona_operacion()}
     fd, ruta = tempfile.mkstemp(prefix="fuente-web-analisis-", suffix=".json")
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(cfg, f)

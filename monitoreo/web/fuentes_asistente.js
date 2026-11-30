@@ -40,6 +40,13 @@ function fwaCuerpo(form, cand) {
     for (const el of form.querySelectorAll("input[data-ubicacion]")) if (el.value.trim()) tabla[el.dataset.ubicacion] = el.value.trim().toUpperCase();
     perfil.ubicaciones = tabla;
   }
+  // E15: horas del día elegido (otra zona de la página) y zona horaria en la que la página escribe las horas
+  if (cand.horario && form.elements.usar_horario && form.elements.usar_horario.checked) {
+    const { ejemplos, ...hz } = cand.horario;
+    perfil.horario = { ...hz, recorrer: Math.max(0, Math.min(10, +(v("recorrer") || 0))) };
+  }
+  const tz = v("zona_horaria");
+  if (tz) perfil.zona_horaria = tz;
   const [estrategia, intervalo] = (v("frecuencia") || "dom|0").split("|");
   const cuerpo = { nombre: v("nombre"), url: v("url"), tramite: v("tramite"), sucursal: ubi ? null : (v("sucursal") || null),
     estrategia, perfil };
@@ -110,7 +117,7 @@ function fwAsistente() {
       h("div", { class: "form" }, selRol("estado", "Disponibilidad", cand.estado), selRol("libres", "Lugares libres", cand.libres),
         selRol("hora", "Hora", cand.hora), selRol("ubicacion", "Sucursal / ubicación", cand.ubicacion)),
       valoresEstado.length ? h("div", {}, h("h4", {}, "¿Qué significa cada texto de disponibilidad?"),
-        table([{ t: "Texto leído", f: (x) => h("b", {}, x.texto) }, { t: "Significa", f: (x) => {
+        table([{ t: "Texto leído", f: (x) => x.texto === "*" ? h("span", {}, h("b", {}, "*"), " cualquier otro día visible (sin marca de «no disponible»)") : h("b", {}, x.texto) }, { t: "Significa", f: (x) => {
           const s = h("select", { "data-estado-valor": x.texto }, [["si", "Disponible"], ["no", "Sin lugares"], ["", "No sé (no se interpreta)"]].map(([k, t]) =>
             h("option", { value: k, selected: (a.clasif[x.texto] !== undefined ? a.clasif[x.texto] : (x.propuesta === "disponible" ? "si" : x.propuesta === "no_disponible" ? "no" : "")) === k ? true : null }, t)));
           s.addEventListener("change", () => { a.clasif[x.texto] = s.value; a.resultado = null; a.probado = null; });
@@ -122,7 +129,18 @@ function fwAsistente() {
           return i; } }], (ubiSel === busca(fwaId(cand.ubicacion)) && cand.ubicacion ? cand.ubicacion.valores : ubiSel.ejemplos)))
         : campo("Sucursal fija (la página no indica ubicación)", h("input", { name: "sucursal", value: a.sucursal || "", placeholder: "NOR-1", oninput: (ev) => { a.sucursal = ev.target.value; } })),
       campo("Frecuencia de observación", h("select", { name: "frecuencia", onchange: (ev) => { a.frec = ev.target.value; } },
-        FWA_FREC.map(([e, i, t]) => h("option", { value: `${e}|${i}`, selected: (a.frec || "dom|0") === `${e}|${i}` ? true : null }, t))))));
+        FWA_FREC.map(([e, i, t]) => h("option", { value: `${e}|${i}`, selected: (a.frec || "dom|0") === `${e}|${i}` ? true : null }, t)))),
+      // E15: horas que dependen del día y zona horaria
+      cand.horario ? h("div", { class: "form", id: "fwa-horario" },
+        h("label", {}, h("input", { type: "checkbox", name: "usar_horario", checked: a.usarHorario === false ? null : true,
+          onchange: (ev) => { a.usarHorario = ev.target.checked; a.resultado = null; } }),
+          ` Leer las horas del día elegido (${cand.horario.zona}: ${(cand.horario.ejemplos || []).join(" · ")})`),
+        campo("Vista previa: recorrer hasta N días disponibles (0–10; la observación continua no recorre)",
+          h("input", { name: "recorrer", type: "number", min: 0, max: 10, value: a.recorrer == null ? 3 : a.recorrer,
+            oninput: (ev) => { a.recorrer = ev.target.value; a.resultado = null; } }))) : null,
+      campo("Zona horaria en la que la página escribe las horas (IANA, p. ej. Europe/Madrid, o «@selector» de la página)",
+        h("input", { name: "zona_horaria", value: a.tz != null ? a.tz : (cand.zona_horaria || ""), placeholder: "vacío = la de Monitor",
+          oninput: (ev) => { a.tz = ev.target.value; a.resultado = null; } }))));
     // ---- vista previa y guardar
     const previa = h("button", { type: "button", class: "btn", id: "fwa-previa", disabled: bloqueadoAmb || a.ocupado ? true : null }, a.ocupado === "previa" ? "Leyendo…" : "4 · Vista previa");
     const guardar = h("button", { type: "button", class: "btn primary", id: "fwa-guardar" }, "5 · Guardar y activar la observación");

@@ -12,7 +12,7 @@
 
 S.fuentes = S.fuentes || { borrador: null };
 
-const FW_FORMATOS = ["DD/MM/AAAA", "ISO", "DD-MM-AAAA", "AAAA/MM/DD"];
+const FW_FORMATOS = ["DD/MM/AAAA", "ISO", "DD-MM-AAAA", "AAAA/MM/DD", "TEXTO"];   // TEXTO: mes en letra (es/en)
 const FW_MOTIVOS = {
   fecha: "la fecha leída no tiene el formato elegido (revisa el selector, el patrón o el formato)",
   estado: "ese texto no está en «Textos de disponible» ni en «Textos de sin lugares»: no se interpreta",
@@ -91,6 +91,13 @@ function fwResultado(r) {
       { t: "Estado", f: (d) => h("span", { class: "badge " + (d.estado === "DISPONIBLE" ? "b-ok" : "b-warn") }, d.estado === "DISPONIBLE" ? "Disponible" : "Sin lugares") },
       { t: "Lugares", f: (d) => d.libres == null ? "—" : String(d.libres), num: true },
       { t: "Horas", f: (d) => (d.horas || []).join(", ") || "—" }], dias) : null,
+    // E15: horas del día elegido, días recorridos en la vista previa y zona horaria aplicada
+    r.horas_del_dia ? h("p", { id: "fw-horas-dia" }, h("b", {}, "Horas del día elegido "), `${r.horas_del_dia.fecha}: `,
+      (r.horas_del_dia.horas || []).join(", ") || "ninguna") : null,
+    (r.recorridos || []).length ? h("p", { id: "fw-recorridos", class: "muted" }, `Vista previa: se recorrieron ${r.recorridos.length} día(s) disponibles para leer sus horas`,
+      r.recorridos.some((x) => x.error) ? " (alguno no se pudo pulsar)" : "", ".") : null,
+    r.zona_horaria && r.zona_horaria.pagina ? h("p", { id: "fw-zona", class: "muted" },
+      `Horas convertidas de ${r.zona_horaria.pagina} a ${r.zona_horaria.operacion || "la zona de Monitor"}`, r.zona_horaria.aviso ? ` · ${r.zona_horaria.aviso}` : "", ".") : null,
     muestras.length ? h("div", { id: "fw-no-reconocidos" }, h("h3", {}, "Lo que no se reconoció (y se ignorará)"),
       h("ul", {}, muestras.map((m) => h("li", { "data-motivo": m.motivo },
         h("b", {}, m.leido ? `«${m.leido}»` : "(vacío)"), ` — ${FW_MOTIVOS[m.motivo] || m.motivo}`)))) : null);
@@ -149,7 +156,9 @@ function fwFormulario(inicial, lista) {
       const cuerpo = fwCuerpo(form);
       const r = await api("/api/fuentes-web/probar", { method: "POST", body: cuerpo });
       st.probado = JSON.stringify(cuerpo);
-      st.resultado = { ok: !(r.errores || []).length && r.vista && r.vista.estado === "ACTIVA" };
+      // E15: si hay elementos y NINGUNO se reconoce como día, el perfil no sirve: no se puede guardar
+      const nada = (r.encontrados || 0) > 0 && !(r.dias || []).length && (r.no_reconocidos || []).length > 0;
+      st.resultado = { ok: !(r.errores || []).length && r.vista && r.vista.estado === "ACTIVA" && !nada };
       out.setAttribute("data-vigente", "si");
       out.replaceChildren(fwResultado(r));
     } catch (err) { out.replaceChildren(); errs.textContent = err.message; st.probado = null; }
