@@ -478,11 +478,11 @@ function mostrarRevision(box, e, r) {
     table([{ t: "Campo del portal", f: (c) => c.etiqueta }, { t: "Valor", f: (c) => h("span", { class: "mono" }, c.valor ?? "—") },
       { t: "Origen", f: (c) => c.origen }, { t: "", f: (c) => badge(c.listo ? "OK" : "ERROR") }], auto),
     rev.faltan.length ? h("p", { class: "error" }, "Faltan datos obligatorios: " + rev.faltan.join(", ") + ". Corrige el expediente antes de enviar.") : null,
+    labOn() ? formsVerificar(e, () => { chk.checked = true; enviar.disabled = !rev.listo; }) : null,
     manuales.length ? h("div", { class: "section", id: "captura-manual" }, h("h3", {}, "Captura manual (la teclea el operador)"),
       h("p", { class: "muted" }, "El motor no escribe ni guarda estos datos: se envían al portal solo en este paso."),
       manuales.map((m) => m.nodo)) : null,
     sucSel ? field("Sucursal del calendario", sucSel) : null,
-    labOn() ? formsVerificar(e, () => { chk.checked = true; enviar.disabled = !rev.listo; }) : null,
     h("label", { class: "check-line" }, chk, "He revisado los campos y son correctos"),
     h("div", { class: "actions" }, enviar), errs));
 }
@@ -513,7 +513,8 @@ function formsVerificar(e, alVerificar) {
           r.campos && r.campos.length ? h("ul", { class: "cola-campos" }, r.campos.map((c) => h("li", {},
             h("span", { class: "badge " + (ESTADO_CAMPO[c.estado] || "") }, ["ok", "ok_normalizado"].includes(c.estado) ? "verificado" : c.estado === "omitido" ? "manual" : c.estado),
             " ", String(c.campo || "").replace(/^[^:]*::/, "")))) : "",
-          r.faltan && r.faltan.length ? h("p", { class: "error" }, "Faltan en el expediente: " + r.faltan.join(", ")) : "");
+          (r.faltan || []).filter((f) => !(r.manuales || []).includes(f)).length ? h("p", { class: "error" }, "Faltan en el expediente: " + r.faltan.filter((f) => !(r.manuales || []).includes(f)).join(", ")) : "",
+          (r.manuales || []).length ? h("p", { class: "muted" }, "Los teclea el operador (no están en Monitor): " + r.manuales.join(", ") + ".") : "");
         if (ok) alVerificar();
       } catch (err) { out.replaceChildren(h("p", { class: "error", id: "forms-verificar-veredicto" }, "⚠ " + err.message)); }
       finally { btn.disabled = false; }

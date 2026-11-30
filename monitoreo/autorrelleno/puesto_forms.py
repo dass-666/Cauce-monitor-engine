@@ -213,6 +213,7 @@ def preparar(db, eid: int, perfil: str, user, now: datetime, ip: str = "", por_e
     if det.get("estado") != "aprobado":
         raise Negado("PERFIL_NO_APROBADO", f"El perfil «{perfil}» está «{det.get('estado')}»: apruébelo en Forms antes.")
     rutas = {c.get("ruta") for c in det.get("campos") or [] if isinstance(c, dict)}
+    manuales = {str(c.get("logico")) for c in det.get("campos") or [] if isinstance(c, dict) and c.get("ruta") == "@manual"}
     with db.session() as s:
         exp = s.get(Expediente, eid)
         if exp is None or not ex.puede_ver(user, exp):
@@ -254,7 +255,9 @@ def preparar(db, eid: int, perfil: str, user, now: datetime, ip: str = "", por_e
                  "motivo": None if ok else _detalle_forms(r),
                  "por_etapas": bool(por_etapas), "veredicto": _veredicto(r) if ok else None,
                  "solo_verificacion": bool(solo_verificar),
-                 "verificado_sin_diferencias": bool(ok and (r.get("report") or {}).get("ok") and not faltan)}
+                 "manuales": sorted(manuales),
+                 # lo de captura manual (no está en Monitor: lo teclea el operador) no cuenta como dato que falta
+                 "verificado_sin_diferencias": bool(ok and (r.get("report") or {}).get("ok") and not [f for f in faltan if f not in manuales])}
     with db.session() as s:
         v = resultado["veredicto"] or {}
         ex.evento(s, eid, "FORMULARIO_PREPARADO", user.username, now, via="forms_puesto", perfil=perfil, ok=ok,
