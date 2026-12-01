@@ -159,7 +159,8 @@ class Observador:
             self._latido_mono, self._reabrir_pedido = time.monotonic(), None
             self.proc = subprocess.Popen(["node", str(self.script), self._cfg_file], cwd=ROOT, stdin=subprocess.PIPE,
                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
-                                         errors="replace", bufsize=1, env=navegador.entorno())
+                                         errors="replace", bufsize=1,
+                                         env={**navegador.entorno(), **getattr(self, "env_extra", {})})
             hilo_err = threading.Thread(target=self._leer_stderr, args=(self.proc,), name=f"stderr-{self.nombre}",
                                         daemon=True)
             hilo_err.start()
@@ -351,6 +352,8 @@ class ObservadorWeb(Observador):
                     "estrategia": c.estrategia, "intervalo_visual_ms": c.intervalo_visual_ms, "evidencia_dir": evidencia_dir,
                     "zona_operacion": fw.zona_operacion()}
         self.stats["fuera_de_fuente"] = 0
+        # E16: credencial de LECTURA de la API de disponibilidad (solo si el perfil la declara); va por el entorno
+        self.env_extra = fw.entorno_api(c.clave[len(fw.PREFIJO):], c.perfil)
 
     def _procesar(self, obs: dict) -> None:
         # Defensa en profundidad: solo se registran sucursales que la fuente declara (tabla de ubicaciones o fija).

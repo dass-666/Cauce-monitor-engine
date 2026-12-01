@@ -62,6 +62,12 @@ function fwCuerpo(f) {
   if (ign.length) perfil.ignorar = ign;
   perfil.estabilidad_ms = parseInt(v("estabilidad_ms") || "800", 10);
   if (v("sesion_perdida")) perfil.sesion_perdida = v("sesion_perdida");
+  // E16: API oficial de disponibilidad (solo lectura)
+  if (f.elements.api_url && v("api_url")) {
+    const ps = {};
+    for (const l of fwLineas(v("api_parametros"))) { const i = l.indexOf("="); if (i > 0) ps[l.slice(0, i).trim()] = l.slice(i + 1).trim(); }
+    perfil.disponibilidad_api = { url: v("api_url"), parametro_fecha: v("api_fecha") || "date", parametros: ps, horas: v("api_horas") };
+  }
   const cuerpo = { nombre: v("nombre"), url: v("url"), tramite: v("tramite"), sucursal: v("sucursal") || null,
     estrategia: v("estrategia"), perfil };
   if (false) {
@@ -88,10 +94,18 @@ function fwResultado(r) {
     dias.length ? table([
       { t: "Sucursal", f: (d) => h("b", {}, d.sucursal || "—") },
       { t: "Fecha", f: (d) => d.fecha },
-      { t: "Estado", f: (d) => h("span", { class: "badge " + (d.estado === "DISPONIBLE" ? "b-ok" : d.estado === "SIN_CONSULTAR" ? "" : "b-warn"), "data-estado": d.estado },
-        d.estado === "DISPONIBLE" ? "Disponible" : d.estado === "SIN_CONSULTAR" ? "Sin consultar" : "Sin lugares") },
+      // E16: «Aparente» = solo el aspecto del calendario (horario de apertura), sin lugares u horas comprobados: Monitor no
+      // lo cuenta. «comprobado (API)» = lo confirmó la API oficial de solo lectura del sitio.
+      { t: "Estado", f: (d) => h("span", { class: "badge " + (d.estado === "DISPONIBLE" ? "b-ok" : ["SIN_CONSULTAR", "APARENTE"].includes(d.estado) ? "" : "b-warn"), "data-estado": d.estado,
+          title: d.estado === "APARENTE" ? "El calendario lo muestra habilitado, pero nadie comprobó lugares ni horas: no genera avisos" : "" },
+        (d.estado === "DISPONIBLE" ? "Disponible" : d.estado === "SIN_CONSULTAR" ? "Sin consultar" : d.estado === "APARENTE" ? "Aparente (sin comprobar)" : "Sin lugares")
+          + (d.origen === "api" ? " · comprobado (API)" : "")) },
       { t: "Lugares", f: (d) => d.libres == null ? "—" : String(d.libres), num: true },
       { t: "Horas", f: (d) => (d.horas || []).join(", ") || "—" }], dias) : null,
+    r.disponibilidad && (r.disponibilidad.aparentes || r.disponibilidad.api !== "no_declarada") ? h("p", { id: "fw-disponibilidad", class: "muted" },
+      r.disponibilidad.api === "con_credencial" ? `API oficial de solo lectura: ${r.disponibilidad.comprobados_api} día(s) comprobados${r.disponibilidad.errores ? `, ${r.disponibilidad.errores} consulta(s) fallidas (${r.disponibilidad.ultimo_error || ""})` : ""}. `
+        : r.disponibilidad.api === "sin_credencial" ? "La fuente declara la API de disponibilidad pero falta su credencial de lectura. " : "",
+      r.disponibilidad.aparentes ? `${r.disponibilidad.aparentes} día(s) solo con disponibilidad APARENTE: el sitio no da lugares ni horas sin interactuar; un operador debe comprobarlos en la página.` : "") : null,
     // E15: horas del día elegido, días recorridos en la vista previa y zona horaria aplicada
     r.horas_del_dia ? h("p", { id: "fw-horas-dia" }, h("b", {}, "Horas del día elegido "), `${r.horas_del_dia.fecha}: `,
       (r.horas_del_dia.horas || []).join(", ") || "ninguna") : null,
@@ -190,6 +204,24 @@ function fwFormulario(inicial, lista) {
     h("label", { class: "full" }, "Ignorar (relojes, anuncios, animaciones): un selector por línea", ta("ignorar", (p.ignorar || []).join("\n"), ".reloj")),
     h("label", {}, "Un cambio debe mantenerse (ms)", h("input", { name: "estabilidad_ms", type: "number", min: 0, max: 60000, step: 100, value: p.estabilidad_ms == null ? 800 : p.estabilidad_ms })),
     h("label", {}, "Señal de sesión caducada (selector, opcional)", h("input", { name: "sesion_perdida", value: p.sesion_perdida || "", placeholder: "#sesion-expirada" })),
+    // E16: disponibilidad COMPROBADA por la API oficial de solo lectura del sitio (si la tiene). Sin ella, lo que el
+    // calendario muestra habilitado es disponibilidad APARENTE y la comprueba un operador en la página.
+    h("h3", { class: "full" }, "API oficial de disponibilidad (opcional, solo lectura)"),
+    h("label", {}, "Ruta de la API (mismo sitio)", h("input", { name: "api_url", value: ((p.disponibilidad_api || {}).url) || "", placeholder: "/index.php/api/v1/availabilities" })),
+    h("label", {}, "Parámetro con la fecha", h("input", { name: "api_fecha", value: ((p.disponibilidad_api || {}).parametro_fecha) || "", placeholder: "date" })),
+    h("label", {}, "Otros parámetros fijos («nombre = valor», uno por línea)",
+      ta("api_parametros", Object.entries((p.disponibilidad_api || {}).parametros || {}).map(([k, x]) => `${k} = ${x}`).join("\n"), "serviceId = 1")),
+    h("label", {}, "Dónde está la lista de horas en la respuesta (vacío: es la respuesta)", h("input", { name: "api_horas", value: ((p.disponibilidad_api || {}).horas) || "", placeholder: "data.horas" })),
+    h("label", {}, "Credencial de lectura (se guarda en Monitor, nunca en el perfil)",
+      h("span", { class: "linea" }, h("input", { id: "fw-api-token", type: "password", autocomplete: "off", placeholder: "token de solo lectura" }),
+        h("button", { type: "button", class: "btn small", id: "btn-fw-api-token", onclick: async () => {
+          errs.textContent = "";
+          try {
+            const nombre = form.elements.nombre.value.trim(), t = document.getElementById("fw-api-token");
+            await api(`/api/fuentes-web/${encodeURIComponent(nombre)}/credencial-lectura`, { method: "POST", body: { token: t.value } });
+            t.value = ""; toast("Credencial de lectura guardada", 3000);
+          } catch (err) { errs.textContent = err.message; }
+        } }, "Guardar credencial"))),
     h("p", { class: "muted full", id: "fw-autorizacion" }, "Sitio que no es de este equipo: registre su dominio en «Estado de Cauce → Dominios autorizados»."));
   // al volver a la pantalla (o al copiar una fuente) el formulario conserva el borrador
   setTimeout(actualizarGuardar, 0);

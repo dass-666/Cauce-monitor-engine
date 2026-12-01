@@ -131,7 +131,7 @@ function extraerEnPagina(p) {
     const fechaLeida = leer(it, p.fecha);
     const fecha = fechaIso(fechaLeida, p.fecha.formato || "ISO");
     if (!fecha) { nore("fecha", fechaLeida); continue; }
-    let estado = "DISPONIBLE";
+    let estado = "DISPONIBLE", aparente = false;
     if (p.estado) {
       const leido = leer(it, p.estado), e = clave(leido);
       estado = disp.includes(e) ? "DISPONIBLE" : nodisp.includes(e) ? "AGOTADO" : null;
@@ -145,6 +145,9 @@ function extraerEnPagina(p) {
         const deshabilitado = !!el && (el.getAttribute("aria-disabled") === "true" || el.hasAttribute("disabled"));
         estado = deshabilitado || toks.some((t) => nodisp.includes(t)) ? "AGOTADO"
           : toks.some((t) => disp.includes(t)) || disp.includes("*") ? "DISPONIBLE" : null;
+        // E16: «disponible» deducido del ASPECTO del día (clases, día habilitado): es disponibilidad APARENTE (el horario de
+        // apertura, no los lugares libres) hasta que la confirmen horas leídas o la API oficial
+        aparente = estado === "DISPONIBLE";
       }
       if (!estado) { nore("estado", leido); continue; }
     }
@@ -158,7 +161,7 @@ function extraerEnPagina(p) {
     if (p.libres) { const n = parseInt(leer(it, p.libres), 10); libres = isNaN(n) ? null : n; }
     const hora = p.hora ? (hora24(leer(it, p.hora)) || leer(it, p.hora)) : null;
     const seleccionado = !!(p.horario && p.horario.seleccionado && it.matches(p.horario.seleccionado));
-    items.push({ fecha, estado, sucursal, libres, hora, seleccionado, indice, html: it.outerHTML.slice(0, 300) });
+    items.push({ fecha, estado, sucursal, libres, hora, seleccionado, indice, aparente, html: it.outerHTML.slice(0, 300) });
   }
   // E15 · horas que dependen de la fecha: la página enseña las horas del día ELEGIDO en otra zona. Se asignan a ese día
   // (y solo si es un día disponible). Sin día elegido, no se atribuyen a ninguno.
@@ -174,7 +177,7 @@ function extraerEnPagina(p) {
         if (v) hs.push(v);
       }
       horasDelDia = { fecha: sel[0].fecha, horas: [...new Set(hs)] };
-      if (sel[0].estado === "DISPONIBLE") for (const h of horasDelDia.horas) items.push({ ...sel[0], hora: h, seleccionado: false });
+      if (sel[0].estado === "DISPONIBLE") for (const h of horasDelDia.horas) items.push({ ...sel[0], hora: h, seleccionado: false, aparente: false });
     }
   }
   // zona horaria en la que la página ESCRIBE las horas: declarada en el perfil o leída de un control de la página
@@ -211,9 +214,10 @@ function agrupar(items) {
   for (const it of items) {
     const suc = it.sucursal || cfg.sucursal || null;
     const k = `${suc}|${it.fecha}`;
-    const d = dias.get(k) || { sucursal: suc, fecha: it.fecha, estado: "AGOTADO", libres: null, horas: [], htmls: [] };
+    const d = dias.get(k) || { sucursal: suc, fecha: it.fecha, estado: "AGOTADO", libres: null, horas: [], htmls: [], aparente: true };
     if (it.estado === "DISPONIBLE") {
       d.estado = "DISPONIBLE";
+      if (!it.aparente || it.hora || (it.libres != null && it.libres > 0)) d.aparente = false;
       if (it.libres != null) d.libres = (d.libres || 0) + it.libres;
       if (it.hora) d.horas.push(it.hora);
     }
@@ -230,6 +234,56 @@ function agrupar(items) {
 }
 
 const consultadas = new Set();     // E15: fechas (de la página) cuyas horas se leyeron
+
+// ------------------------------------------------------------------ E16 · disponibilidad comprobada por la API oficial
+// Solo si el perfil declara `disponibilidad_api` y Monitor dio una credencial de LECTURA (CAUCE_OBS_API_TOKEN). Solo GET,
+// al MISMO sitio que la página, sin seguir redirecciones. Lo que la API confirma es disponibilidad COMPROBADA (horas o
+// AGOTADO); si la API falla, el día se queda como estaba (aparente o sin consultar): nunca se inventa.
+const API = P.disponibilidad_api || null;
+const API_TOKEN = process.env.CAUCE_OBS_API_TOKEN || null;
+delete process.env.CAUCE_OBS_API_TOKEN;
+const cacheApi = new Map();        // fecha -> {t, horas|null}
+const statsApi = { consultas: 0, comprobados: 0, errores: 0, ultimo_error: null };
+const hoyIso = () => new Date().toISOString().slice(0, 10);
+async function horasPorApi(fecha) {
+  const c = cacheApi.get(fecha);
+  if (c && Date.now() - c.t < 60000) return c.horas;
+  const u = new URL(API.url, origen);
+  if (u.origin !== origen) return null;
+  for (const [k, v] of Object.entries(API.parametros || {})) u.searchParams.set(k, v);
+  u.searchParams.set(API.parametro_fecha, fecha);
+  let horas = null;
+  try {
+    statsApi.consultas++;
+    const r = await fetch(u, { method: "GET", redirect: "error", headers: { Authorization: "Bearer " + API_TOKEN, Accept: "application/json" },
+                               signal: AbortSignal.timeout(10000) });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    let j = await r.json();
+    for (const p of (API.horas ? API.horas.split(".") : [])) j = j == null ? null : j[p];
+    if (!Array.isArray(j)) throw new Error("respuesta sin lista de horas");
+    horas = [...new Set(j.map((x) => {
+      const m = String(typeof x === "object" && x ? (x.hora || x.time || x.start || "") : x).match(/(\d{1,2}):(\d{2})/);
+      return m && +m[1] < 24 && +m[2] < 60 ? m[1].padStart(2, "0") + ":" + m[2] : null; }).filter(Boolean))].sort();
+  } catch (e) {
+    statsApi.errores++; statsApi.ultimo_error = String(e.message || e).slice(0, 120);
+  }
+  cacheApi.set(fecha, { t: Date.now(), horas });
+  return horas;
+}
+async function comprobarConApi(dias) {
+  if (!API || !API_TOKEN) return;
+  const hoy = hoyIso();
+  const pend = [...dias.values()].filter((d) => ["APARENTE", "SIN_CONSULTAR"].includes(d.estado) && d.fecha >= hoy)
+    .sort((a, b) => a.fecha.localeCompare(b.fecha)).slice(0, 14);
+  for (const d of pend) {
+    const h = await horasPorApi(d.fecha);
+    if (h == null) continue;
+    statsApi.comprobados++;
+    d.horas = h; d.estado = h.length ? "DISPONIBLE" : "AGOTADO"; d.origen = "api"; d.aparente = false;
+    d.firma = `${d.estado}|${d.libres}|${d.horas.join(",")}`;
+  }
+}
+
 async function leerDias() {
   const r = await page.evaluate(extraerEnPagina, P);
   stats.extracciones++;
@@ -256,7 +310,16 @@ async function leerDias() {
       d.estado = d.horas.length ? "DISPONIBLE" : consultadas.has(d.fecha) ? "AGOTADO" : "SIN_CONSULTAR";
       d.firma = `${d.estado}|${d.libres}|${d.horas.join(",")}`;
     }
+  } else {
+    // E16 · sin horas por día: un día «disponible» solo por su aspecto es APARENTE (Monitor no lo cuenta: no genera
+    // eventos). Lo es DISPONIBLE solo si la página da lugares u horas, o lo confirma la API oficial.
+    for (const d of dias.values()) {
+      if (d.estado !== "DISPONIBLE" || !d.aparente || d.horas.length || (d.libres != null && d.libres > 0)) continue;
+      d.estado = "APARENTE";
+      d.firma = `${d.estado}|${d.libres}|`;
+    }
   }
+  await comprobarConApi(dias);
   return { zona: r.zona, dias, no: r.no, muestras: r.muestras, total: r.total,
            horas_del_dia: r.horas_del_dia, tz: { pagina: r.tz || null, operacion: hacia, aviso: aviso_tz } };
 }
@@ -518,8 +581,12 @@ async function abrirSinCandado() {
     confirmados = dias;
     const t = Date.now();
     emit({ tipo: "INICIAL", estrategia: "dom", ts_ms: t, elementos: [...dias.values()].length, no_reconocidos: no,
-           celdas: [...dias.values()].map(({ sucursal, fecha, estado, libres, horas }) => ({ sucursal, fecha, estado, libres, horas })),
-           ...(cfg.una_vez ? { muestras, encontrados: total, horas_del_dia, zona_horaria: tz, recorridos } : {}) });
+           celdas: [...dias.values()].map(({ sucursal, fecha, estado, libres, horas, origen: o }) => ({ sucursal, fecha, estado, libres, horas, ...(o ? { origen: o } : {}) })),
+           ...(cfg.una_vez ? { muestras, encontrados: total, horas_del_dia, zona_horaria: tz, recorridos,
+             // E16: cómo se supo la disponibilidad
+             disponibilidad: { api: API ? (API_TOKEN ? "con_credencial" : "sin_credencial") : "no_declarada", ...statsApi,
+               aparentes: [...dias.values()].filter((d) => d.estado === "APARENTE").length,
+               comprobados_api: [...dias.values()].filter((d) => d.origen === "api").length } } : {}) });
     if (usaVisual) visualPrevio = (await capturaZona(null).catch(() => null) || {}).sha || null;
     estadoVista = null;
     vista("ACTIVA");

@@ -218,6 +218,24 @@ def analizar_fuente_web(body: AnalizarFuenteIn, user: CurrentUser = Depends(requ
         raise HTTPException(503, str(e)[:200])
 
 
+class CredencialLecturaIn(BaseModel):
+    token: str = Field(min_length=8, max_length=512)
+
+
+@router.post("/fuentes-web/{nombre}/credencial-lectura")
+def credencial_lectura_fuente(nombre: str, body: CredencialLecturaIn, user: CurrentUser = Depends(require_admin),
+                              db: Database = Depends(get_db)):
+    """E16 · Guarda la credencial de LECTURA de la API oficial de disponibilidad de una fuente (solo GET). No se muestra
+    ni se devuelve después; la fuente la usa al volver a arrancar."""
+    from ..planificador import fuentes_web as fw
+    try:
+        fw.guardar_credencial(nombre, body.token)
+    except fw.FuenteInvalida as e:
+        _fuente_invalida(e)
+    _auditar(db, user, "fuente_web_credencial_lectura", fw.clave(nombre), {})
+    return {"guardada": True}
+
+
 @router.post("/fuentes-web/probar")
 def probar_fuente_web(body: FuenteWebIn, user: CurrentUser = Depends(require_admin)):
     """Vista previa: abre la página UNA vez con el perfil y muestra lo que reconocería. No guarda ni asigna nada."""

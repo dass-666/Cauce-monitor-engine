@@ -120,7 +120,8 @@ def validar_perfil(p, sucursal_fija: str | None) -> dict:
     if not isinstance(p, dict):
         raise FuenteInvalida("perfil", "debe ser un objeto")
     desconocidas = set(p) - {"zona", "elemento", "fecha", "estado", "libres", "hora", "ubicacion", "ubicaciones",
-                             "ignorar", "estabilidad_ms", "sesion_perdida", "nota", "horario", "zona_horaria"}
+                             "ignorar", "estabilidad_ms", "sesion_perdida", "nota", "horario", "zona_horaria",
+                             "disponibilidad_api"}
     if desconocidas:
         raise FuenteInvalida("perfil", f"claves desconocidas: {', '.join(sorted(desconocidas))}")
     out = {"zona": _texto(p.get("zona"), "perfil.zona"), "elemento": _texto(p.get("elemento"), "perfil.elemento")}
@@ -175,6 +176,9 @@ def validar_perfil(p, sucursal_fija: str | None) -> dict:
             out["horario"]["hora"] = _regla(h["hora"], "perfil.horario.hora")
         if not out["horario"]["seleccionado"]:
             raise FuenteInvalida("perfil.horario.seleccionado", "falta cómo se reconoce el día elegido (p. ej. .selected)")
+    # E16 · disponibilidad COMPROBADA por la API oficial de solo lectura del sitio (si existe): GET al MISMO sitio
+    if p.get("disponibilidad_api") is not None:
+        out["disponibilidad_api"] = validar_api(p["disponibilidad_api"])
     # E15 · zona horaria en la que la página escribe las horas: IANA o «@selector» de un control de la página
     if p.get("zona_horaria"):
         z = _texto(p["zona_horaria"], "perfil.zona_horaria", 120)
@@ -186,6 +190,77 @@ def validar_perfil(p, sucursal_fija: str | None) -> dict:
                 raise FuenteInvalida("perfil.zona_horaria", f"zona horaria desconocida: {z}") from None
         out["zona_horaria"] = z
     return out
+
+
+_RUTA_API = re.compile(r"^/[A-Za-z0-9_./-]{1,200}$")
+_PARAM = re.compile(r"^[A-Za-z][A-Za-z0-9_\[\].-]{0,40}$")
+
+
+def validar_api(a) -> dict:
+    """E16 · `disponibilidad_api`: la API OFICIAL de solo lectura que dice qué horas quedan libres en una fecha.
+      url              ruta del MISMO sitio que la página observada (/…), sin dominio ni consulta
+      parametro_fecha  nombre del parámetro con la fecha (AAAA-MM-DD)
+      parametros       otros parámetros fijos de la consulta (servicio, prestador…)
+      horas            ruta dentro de la respuesta JSON hasta la lista de horas (vacía: la respuesta ES la lista)
+    Solo GET, con la credencial de lectura guardada en Monitor (nunca en el perfil). Un día cuyas horas confirma la API
+    es disponibilidad COMPROBADA; sin API (o sin credencial), el aspecto del calendario es solo APARENTE."""
+    if not isinstance(a, dict) or set(a) - {"url", "parametro_fecha", "parametros", "horas"}:
+        raise FuenteInvalida("perfil.disponibilidad_api", "claves: url, parametro_fecha, parametros, horas")
+    url = _texto(a.get("url"), "perfil.disponibilidad_api.url")
+    if not _RUTA_API.match(url):
+        raise FuenteInvalida("perfil.disponibilidad_api.url", "una ruta del mismo sitio (/…), sin dominio ni consulta")
+    pf = _texto(a.get("parametro_fecha"), "perfil.disponibilidad_api.parametro_fecha", 40)
+    if not _PARAM.match(pf):
+        raise FuenteInvalida("perfil.disponibilidad_api.parametro_fecha", "nombre de parámetro no válido")
+    ps = a.get("parametros") or {}
+    if not isinstance(ps, dict) or len(ps) > 10 or not all(
+            isinstance(k, str) and _PARAM.match(k) and isinstance(v, (str, int)) and len(str(v)) <= 80 for k, v in ps.items()):
+        raise FuenteInvalida("perfil.disponibilidad_api.parametros", "hasta 10 parámetros nombre → valor corto")
+    horas = a.get("horas") or ""
+    if horas and not re.fullmatch(r"[A-Za-z0-9_]{1,40}(\.[A-Za-z0-9_]{1,40}){0,4}", horas):
+        raise FuenteInvalida("perfil.disponibilidad_api.horas", "ruta en la respuesta (p. ej. data.horas)")
+    return {"url": url, "parametro_fecha": pf, "parametros": {k: str(v) for k, v in ps.items()}, "horas": horas}
+
+
+def _ruta_credencial(nombre: str) -> Path:
+    from ..config import settings
+    if not _NOMBRE.match(nombre or ""):
+        raise FuenteInvalida("nombre", "nombre de fuente no válido")
+    d = Path(settings.data_dir) / "credenciales_lectura"
+    d.mkdir(parents=True, exist_ok=True)
+    return d / f"{nombre}.json"
+
+
+def guardar_credencial(nombre: str, token: str) -> None:
+    """E16 · credencial de LECTURA de la API del sitio, para una fuente. Se guarda en la carpeta de datos de Monitor
+    (no en el perfil ni en la base); el observador la recibe por su entorno y solo hace GET."""
+    t = (token or "").strip()
+    if not t or len(t) > 512 or any(c in t for c in "\r\n\0 "):
+        raise FuenteInvalida("token", "credencial no válida")
+    p = _ruta_credencial(nombre)
+    p.write_text(json.dumps({"bearer": t}), "utf-8")
+    try:
+        os.chmod(p, 0o600)
+    except OSError:
+        pass
+
+
+def hay_credencial(nombre: str) -> bool:
+    try:
+        return _ruta_credencial(nombre).exists()
+    except FuenteInvalida:
+        return False
+
+
+def entorno_api(nombre: str, perfil: dict | None) -> dict:
+    """Variables para el observador: la credencial de lectura solo si el perfil declara la API."""
+    if not (perfil or {}).get("disponibilidad_api"):
+        return {}
+    try:
+        t = json.loads(_ruta_credencial(nombre).read_text("utf-8")).get("bearer")
+    except (OSError, ValueError, FuenteInvalida):
+        return {}
+    return {"CAUCE_OBS_API_TOKEN": t} if t else {}
 
 
 def zona_operacion() -> str | None:
@@ -352,7 +427,8 @@ def probar(d: dict, timeout_s: float = 40.0) -> dict:
         json.dump(cfg, f)
     try:
         p = subprocess.run(["node", str(SCRIPT_WEB), ruta], cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=timeout_s, env=navegador.entorno())
+                           errors="replace", timeout=timeout_s,
+                           env={**navegador.entorno(), **entorno_api(v["nombre"], v["perfil"])})
     finally:
         os.unlink(ruta)
     lineas = [json.loads(x[4:]) for x in p.stdout.splitlines() if x.startswith("OBS ")]
@@ -364,6 +440,8 @@ def probar(d: dict, timeout_s: float = 40.0) -> dict:
             "muestras_no_reconocidas": (ini or {}).get("muestras", []), "encontrados": (ini or {}).get("encontrados"),
             "horas_del_dia": (ini or {}).get("horas_del_dia"), "zona_horaria": (ini or {}).get("zona_horaria"),
             "recorridos": (ini or {}).get("recorridos") or [],
+            # E16: cómo se supo la disponibilidad (api = comprobada por la API oficial; aparente = solo el calendario)
+            "disponibilidad": (ini or {}).get("disponibilidad"),
             "vista": vistas[-1] if vistas else None, "errores": errores[:3]}
 
 
