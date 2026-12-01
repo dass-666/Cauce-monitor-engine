@@ -59,7 +59,8 @@ class PortalDiasConnector(Connector):
             usar_eventos = self.mecanismo == "eventos" and self._eventos_sanos(s, sid, now)
         if not usar_eventos:
             try:
-                j = cd.consultar_portal(self.base, self._token(), self.timeout, self.config.get("_allowed_hosts"))
+                j = cd.consultar_portal(self.base, self._token(), self.timeout, self.config.get("_allowed_hosts"),
+                                        contexto=self.context)
             except cd.CalendarioNoVerificado as e:
                 with db.session() as s:
                     cd.marcar_error(s, sid, e.codigo, e.mensaje, now,

@@ -160,6 +160,7 @@ def poll_source(db: Database, source_id: int, clock, runtime: RuntimeState, rng:
         log.exception("fallo inesperado en %s", code)
     duration_ms = (time.perf_counter() - t0) * 1000
     now = clock.now()
+    restriccion = ctx.get("_restriccion")      # E18b: restricción del servicio por la ruta de continuidad
 
     # ---- persistencia atómica: estado + eventos + métricas en UNA transacción
     if guard is not None and not guard():
@@ -239,6 +240,12 @@ def poll_source(db: Database, source_id: int, clock, runtime: RuntimeState, rng:
                 if outcome == "ERROR" and "acceso denegado" in (err or ""):
                     _set_status(src, "ERROR", "la fuente respondió acceso denegado (401/403); no se insiste", now)
                     _system_alert(s, src, "acceso", "acceso denegado por la fuente", now)
+        if restriccion and src.status == "ACTIVA":
+            # E18b: el servicio pone una restricción a una consulta que iba por la ruta de continuidad del motor. Se
+            # detiene la fuente (Reanudar a mano). Nunca se cambia de conexión para superar un límite o un bloqueo.
+            _set_status(src, "SUSPENDIDA", f"el servicio respondió HTTP {restriccion}: consultas detenidas sin cambiar "
+                        "de conexión; reanúdela a mano cuando proceda", now)
+            _system_alert(s, src, "acceso", f"restricción del servicio (HTTP {restriccion}): fuente detenida", now)
         s.add(log_row)
     return result
 

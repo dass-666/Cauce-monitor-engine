@@ -24,6 +24,14 @@ def estado(request: Request, user: CurrentUser = Depends(current_user)):
     return svc.estado()
 
 
+@router.get("/continuidad")
+def continuidad(user: CurrentUser = Depends(current_user)):
+    """E18b: qué conexión usa de verdad el motor (principal/respaldo, sin IP) y por dónde salieron las últimas consultas
+    de solo lectura de Monitor a servicios propios. Responde aunque el motor no esté (motor_responde: false)."""
+    from ..red_lectura import continuidad as rc
+    return rc.resumen()
+
+
 class ResolverIn(BaseModel):
     nota: str
     confirmar: str
