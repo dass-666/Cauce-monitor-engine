@@ -420,6 +420,33 @@ def _en_forms(trab: dict, ref: str) -> dict:
             "faltan": [str(x)[:40] for x in (prep.get("faltan") or [])][:10]}
 
 
+def _url_perfil(perfil: str | None) -> str | None:
+    try:
+        st, d = _pedir("GET", "/api/perfiles-formulario")
+    except Negado:
+        return None
+    if st != 200 or not isinstance(d, list):
+        return None
+    p = next((x for x in d if isinstance(x, dict) and perfil and perfil in (x.get("perfil"), x.get("archivo"))), None)
+    return p.get("url") if p else None
+
+
+def _exigir_red_fiable(perfil: str | None) -> None:
+    """E17b: un envío a un portal que depende de internet (no local) solo sale con mediciones REALES de Network Engine,
+    red utilizable y estable (no sin medir, ni sin conexión, ni recuperándose de un corte). Se comprueba ANTES de pedir
+    nada a Forms: no queda ningún envío a medias. Solo con el puesto aislado (la integración de E17b)."""
+    from . import puesto_seguro as ps
+    if not ps.exigido():
+        return
+    from ..red_lectura import emisor as em
+    url = _url_perfil(perfil)
+    if not em.depende_de_internet(url):
+        return
+    ok, motivo, _det = em.red_para_enviar(os.environ)
+    if not ok:
+        raise Negado("RED_NO_FIABLE", motivo + " No se ha enviado nada; el expediente sigue preparado.", 409)
+
+
 def enviar(db, eid: int, frase: str, user, now: datetime, ip: str = "") -> dict:
     """Confirmación supervisada desde la Cola: la persona escribe ENVIAR en Monitor y Forms pulsa el botón de envío de
     ESE expediente (solo si es el que tiene preparado y verificado). Una confirmación por expediente. Después se trae el
@@ -444,6 +471,7 @@ def enviar(db, eid: int, frase: str, user, now: datetime, ip: str = "") -> dict:
     if sit.get("en_forms") != "PREPARADO":
         raise Negado("NO_PREPARADO", "Forms no tiene este expediente preparado y verificado: prepárelo de nuevo." if not sit
                      else "El formulario quedó con diferencias: Forms no lo envía. Corrija los datos y prepárelo otra vez.")
+    _exigir_red_fiable(sit.get("perfil"))
     st, r = _pedir("POST", "/api/expediente/enviar", {"referencia": ref, "frase": "ENVIAR"}, tiempo=TIEMPO_S)
     with db.session() as s:
         ex.evento(s, eid, "ENVIO_CONFIRMADO", user.username, now, via="forms_puesto", forms_status=st,
