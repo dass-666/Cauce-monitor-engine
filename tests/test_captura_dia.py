@@ -561,6 +561,13 @@ def test_v17_calendario_salta_al_mes_siguiente_si_el_actual_no_tiene_dias(lab):
     if mes is None:                                      # el mes en curso ya no tenía días: el salto ya ocurrió
         assert any(d["estado"] == "DISPONIBLE" for d in cal["dias"])
         return
+    # El portal de prueba solo siembra días a 30 días vista: desde un 1 de mes el mes siguiente queda VACÍO y la prueba
+    # dependía de la fecha (fallaba desde el 01/12/2026). Se habilita un día del mes siguiente: el escenario es el mismo
+    # cualquier día del año.
+    y, m = (int(x) for x in mes.split("-"))
+    siguiente = f"{y + m // 12:04d}-{m % 12 + 1:02d}"
+    lab.portal.ctl("POST", "/control/dias/habilitar", sucursal=cal["sucursal"], fecha=f"{siguiente}-15",
+                   tramite=cal["solo_lectura"]["tramite_ficha"], capacidad=2)
     for d in cal["dias"]:
         if d["estado"] == "DISPONIBLE":
             lab.portal.ctl("POST", "/control/dias/agotar", sucursal=cal["sucursal"], fecha=d["fecha"],
@@ -568,7 +575,7 @@ def test_v17_calendario_salta_al_mes_siguiente_si_el_actual_no_tiene_dias(lab):
     r = lab.c.get(f"/api/reservaciones/{rid}/calendario", headers=h, params={"sucursal": cal["sucursal"]})
     assert r.status_code == 200, r.text
     c2 = r.json()["calendario"]
-    assert c2["mes"] != mes and "aviso" in c2 and any(d["estado"] == "DISPONIBLE" for d in c2["dias"])
+    assert c2["mes"] == siguiente and "aviso" in c2 and any(d["estado"] == "DISPONIBLE" for d in c2["dias"])
     # si el operador pide un mes concreto se respeta (aunque esté vacío)
     c3 = lab.c.get(f"/api/reservaciones/{rid}/calendario", headers=h, params={"sucursal": cal["sucursal"], "mes": mes}).json()
     assert c3["calendario"]["mes"] == mes and not any(d["estado"] == "DISPONIBLE" for d in c3["calendario"]["dias"])
