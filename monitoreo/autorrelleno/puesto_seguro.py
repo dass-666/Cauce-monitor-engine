@@ -60,7 +60,8 @@ VARIABLE_PROXY_REGISTRO = "MONITOREO_PROXY_REGISTRO"    # archivo .jsonl del pro
 DETENIDO, COMPROBANDO, ARRANCANDO, ACTIVO, DETENIENDO = "DETENIDO", "COMPROBANDO", "ARRANCANDO", "ACTIVO", "DETENIENDO"
 PREFIJOS_ENV = ("CAUCE_", "PLAYWRIGHT_")                # lo único que se acepta del archivo de entorno de Forms
 PROHIBIDAS_ENV = ("CAUCE_PROXY_URL", "CAUCE_PROXY_CLAVE", "CAUCE_FORMS_AUTOMATICA",   # las pone (o no) Monitor
-                  "CAUCE_MONITOR_SECRETO", "CAUCE_MONITOR_SECRETO_FILE", "CAUCE_FORMS_SESION")
+                  "CAUCE_MONITOR_SECRETO", "CAUCE_MONITOR_SECRETO_FILE", "CAUCE_FORMS_SESION",
+                  "CAUCE_NE_SESSION_TOKEN_FILE")         # E17b: la credencial del motor solo la entrega Monitor
 ESPERA_PUERTO_S = 90.0
 PERIODO_VIGILANCIA_S = 60.0
 
@@ -90,6 +91,7 @@ class _Estado:
         self.motivo_parada: str | None = None
         self.secreto: str | None = None              # secreto Monitor↔Forms de ESTA sesión (nunca sale en el estado)
         self.sesion: str | None = None               # testigo de la interfaz de Forms de ESTA sesión (ver url_interfaz)
+        self.red: dict | None = None                 # E17b: credencial de Network Engine del puesto (sin el secreto)
 
 
 _E = _Estado()
@@ -290,6 +292,7 @@ def estado(env: dict | None = None) -> dict:
     out = {"exigido": exigido(env), "laboratorio": entorno.lab_enabled(), "estado": _E.estado, "desde": _iso(_E.desde),
            "comprobado_en": _iso(_E.comprobado_en), "puerta": _E.motivo_puerta, "usuario": _E.usuario,
            "puerto": _E.puerto or puerto_forms(env), "ultimo_fin": _E.ultimo_fin, "firma": estado_firma(env),
+           "red": _E.red,
            "proxy": {"activo": px is not None, "puerto": getattr(px, "puerto", None) if px else None,
                      "dominios": sorted(getattr(px, "dominios", []) or []) if px else dominios(env)}}
     try:
@@ -338,6 +341,7 @@ def _fin(db, motivo: str, **det) -> None:
         usuario = _E.usuario
         _E.estado, _E.desde, _E.proxy, _E.sid, _E.lanzador, _E.puerto = DETENIDO, None, None, None, None, None
         _E.secreto = _E.sesion = None
+        _E.red = None
         _E.motivo_parada = None
     _auditar(db, usuario, "puesto_seguro_detenido", {"motivo": motivo, **det})
     log.info("puesto aislado detenido: %s %s", motivo, det)
@@ -370,6 +374,7 @@ def arrancar(db, usuario: str, env: dict | None = None, esperar_s: float = 0.0) 
 
 def _ciclo(db, env: dict, puerto: int) -> None:
     proxy = sid = None
+    red = None
     tuneles = 0
     cfg = None
     motivo, det = "ERROR", {}
@@ -409,6 +414,21 @@ def _ciclo(db, env: dict, puerto: int) -> None:
         base["CAUCE_MONITOR_SECRETO"] = secreto
         sesion = secrets.token_urlsafe(24)           # testigo de la interfaz: sin él Forms no muestra valores ni actúa
         base["CAUCE_FORMS_SESION"] = sesion
+        # E17b: credencial «session» PROPIA de esta sesión del puesto ante Network Engine (solo registrar y latir)
+        from ..red_lectura import emisor as em
+        if (env.get(em.EMISOR_ENV) or "").strip():
+            try:
+                red = em.entregar(env, cfg.trabajo, horas)
+                base["CAUCE_NE_SESSION_TOKEN_FILE"] = red["archivo"]
+                base["CAUCE_NE_PORT"] = str(red["puerto"])
+                estado_red = {"credencial": "entregada", "nombre": red["nombre"], "caduca": red["caduca"]}
+            except em.SinEmisor as e:
+                estado_red = {"credencial": "no_entregada", "motivo": str(e)[:80]}
+                log.warning("puesto aislado: Forms arranca sin credencial de Network Engine (%s)", e)
+        else:
+            estado_red = {"credencial": "no_configurada"}
+        with _LOCK:
+            _E.red = estado_red
         python = (env.get(ais.VARIABLE_PYTHON) or "").strip()
         forms_dir = (env.get(ais.VARIABLE_FORMS) or "").strip()
         if not python or not forms_dir:
@@ -446,13 +466,18 @@ def _ciclo(db, env: dict, puerto: int) -> None:
                 proxy.detener()
             except Exception as e:  # noqa: BLE001
                 log.warning("puesto aislado: el proxy no cerró limpio (%s)", type(e).__name__)
+        red_revocada = None
+        if red is not None:
+            from ..red_lectura import emisor as em
+            red_revocada = em.revocar(env, red.get("id"), Path(red["archivo"]))
         restos = None
         if cfg is not None:
             try:
                 restos = _limpiar(cfg.cuenta)
             except Exception as e:  # noqa: BLE001
                 log.warning("puesto aislado: no se pudo comprobar la limpieza (%s)", type(e).__name__)
-        _fin(db, motivo, **det, tuneles_cerrados=tuneles, procesos_restantes=restos, credencial_revocada=sid is not None)
+        _fin(db, motivo, **det, tuneles_cerrados=tuneles, procesos_restantes=restos, credencial_revocada=sid is not None,
+             **({"credencial_red_revocada": red_revocada} if red is not None else {}))
 
 
 def _vigilar(env: dict, puerto: int, cuenta: str, lz) -> None:
@@ -514,6 +539,10 @@ def al_arrancar(env: dict | None = None) -> int | None:
     env = dict(os.environ if env is None else env)
     if not exigido(env):
         return None
+    from ..red_lectura import emisor as em
+    n = em.revocar_restos(env)              # E17b: credenciales de un puesto que quedó abierto al morir Monitor
+    if n:
+        log.warning("puesto aislado: revocadas %d credencial(es) de Network Engine de una sesión anterior", n)
     try:
         cfg = al.leer_config(env)
     except al.ErrorAislamiento:

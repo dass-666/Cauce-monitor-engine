@@ -187,19 +187,31 @@ def estado_mostrado(d: CalendarioDia, f: CalendarioFuente | None, now: datetime,
 
 # ---------------------------------------------------------------- consulta periódica (mecanismo B)
 def consultar_portal(base: str, token: str, timeout: float, allowed_hosts, params: dict | None = None,
-                     client: httpx.Client | None = None) -> dict:
+                     client: httpx.Client | None = None, contexto: dict | None = None) -> dict:
     """GET /api/dias. Lanza CalendarioNoVerificado si no hay respuesta válida (NUNCA devuelve
     una lista vacía en lugar de un error)."""
     from ..connectors.http_api import USER_AGENT, check_url
     check_url(base, allowed_hosts)
     h = {"User-Agent": USER_AGENT, "Authorization": f"Bearer {token}", "Accept": "application/json"}
+    ruta = None
+    if client is None:
+        from ..red_lectura import continuidad as rc       # E18b: misma ruta que el motor para servicios propios
+        ruta = rc.ruta_para(base)
+        if ruta["via"] == "continuidad":
+            client = rc.cliente(ruta)
     try:
         if client is not None:
             r = client.get(base + "/api/dias", params=params, headers=h, timeout=timeout)
         else:
             r = httpx.get(base + "/api/dias", params=params, headers=h, timeout=timeout, trust_env=False)
     except httpx.HTTPError as e:
+        if ruta is not None:
+            rc.anotar(base, ruta, "sin_conexion")
         raise CalendarioNoVerificado("DESCONEXION", f"el portal no responde ({e.__class__.__name__})") from e
+    if ruta is not None:
+        rc.anotar(base, ruta, "ok" if r.status_code < 400 else "restriccion", r.status_code)
+        if ruta["via"] == "continuidad" and r.status_code in (401, 403, 429, 451, 503) and contexto is not None:
+            contexto["_restriccion"] = r.status_code
     if r.status_code == 401:
         raise CalendarioNoVerificado("SESION_CADUCADA", "el portal rechazó la credencial")
     if r.status_code != 200:

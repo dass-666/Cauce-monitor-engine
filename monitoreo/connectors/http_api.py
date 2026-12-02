@@ -21,14 +21,35 @@ USER_AGENT = "MotorMonitoreo/1.0 (+uso autorizado; contacto en configuracion)"
 def http_get(context: dict, url: str, headers: dict, timeout: float, params: dict | None = None) -> httpx.Response:
     """GET con la traducción común de errores de red (compartida por los conectores HTTP)."""
     client: httpx.Client | None = context.get("http_client")
+    ruta = None
+    if client is None:
+        # E18b: a un servicio propio no local, por la ruta de continuidad del motor si está activa (ver
+        # red_lectura/continuidad.py); si no, la de siempre (ruta de Windows o directo a 127.0.0.1)
+        from ..red_lectura import continuidad as rc
+        ruta = rc.ruta_para(url)
+        if ruta["via"] == "continuidad":
+            client = rc.cliente(ruta)
     try:
         if client is not None:
-            return client.get(url, headers=headers, timeout=timeout, params=params)
-        return httpx.get(url, headers=headers, timeout=timeout, params=params)
+            r = client.get(url, headers=headers, timeout=timeout, params=params)
+        else:
+            r = httpx.get(url, headers=headers, timeout=timeout, params=params)
     except httpx.TimeoutException as e:
+        _anotar(url, ruta, "sin_respuesta")
         raise TemporaryError("tiempo de espera agotado") from e
     except httpx.TransportError as e:
+        _anotar(url, ruta, "sin_conexion")
         raise TemporaryError(f"error de conexión: {e.__class__.__name__}") from e
+    _anotar(url, ruta, "ok" if r.status_code < 400 else "restriccion", r.status_code)
+    if ruta and ruta["via"] == "continuidad" and r.status_code in (401, 403, 429, 451, 503):
+        context["_restriccion"] = r.status_code         # la fuente se detiene; nunca se cambia de conexión por esto
+    return r
+
+
+def _anotar(url, ruta, resultado, estado=None) -> None:
+    if ruta is not None:
+        from ..red_lectura import continuidad as rc
+        rc.anotar(url, ruta, resultado, estado)
 
 
 def raise_for_status(r: httpx.Response) -> None:
