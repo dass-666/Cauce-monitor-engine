@@ -113,10 +113,41 @@ function jornadaContinuidad(cont) {
       : h("p", { class: "muted" }, "Monitor aún no ha consultado ningún servicio propio desde que arrancó."));
 }
 
+// E21 · nodos remotos: el nodo que EJECUTÓ cada consulta autorizada, y desconexión / recuperación / restricción por separado
+const NODO_ESTADO = { online: ["b-ok", "Disponible"], offline: ["b-bad", "Sin respuesta"], unauthorized: ["b-bad", "Credencial rechazada"], mismatch: ["b-bad", "Identidad distinta"],
+  sin_actualizar: ["b-warn", "Información antigua"], error: ["b-bad", "Error"], locked: ["b-warn", "Bloqueado"], desconocido: ["", "Desconocido"] };
+const NODO_EVENTO = { desconexion: ["b-bad", "Desconexión"], recuperado: ["b-ok", "Recuperación"], restriccion: ["b-warn", "Restricción del servicio"], consultas: ["b-info", "Consultas"],
+  registrado: ["b-info", "Registro"], retirado: ["", "Retirado"], cambio: ["", "Cambio"] };
+function jornadaNodos(n) {
+  if (!n || !n.motor_responde) return h("p", { class: "muted", id: "jornada-nodos-sin" }, "Network Engine no informa ahora mismo de los nodos remotos: no se da por buena ninguna consulta.");
+  if (!n.configured || !(n.nodes || []).length) return h("p", { class: "muted", id: "jornada-nodos-sin" }, "No hay nodos remotos registrados (Network Engine → Conexiones → Nodos remotos). Las consultas permanecen pausadas.");
+  const pub = n.publisher === "activo" && !n.stale;
+  const nombre = (x) => x.name || x.id;
+  return h("div", {},
+    h("p", {}, h("span", { class: "badge " + (pub ? "b-ok" : "b-warn"), id: "jornada-nodos-publicador", "data-publicador": n.publisher }, pub ? "Información vigente" : "Información antigua: el publicador está " + n.publisher),
+      " ", h("span", { class: "muted" }, "Cada consulta la ejecuta el nodo indicado, no esta máquina. Monitor solo muestra; las consultas están pausadas salvo que alguien las active.")),
+    table([{ t: "Nodo", f: (x) => h("b", { "data-nodo": x.id }, nombre(x)) },
+      { t: "Estado", f: (x) => { const v = NODO_ESTADO[x.state] || ["", x.state]; return h("span", { class: "badge " + v[0] }, v[1]); } },
+      { t: "Latencia", f: (x) => x.rtt_ms != null ? `${x.rtt_ms} ms` : "—" },
+      { t: "Consultas", f: (x) => x.queries.active ? h("span", { class: "badge b-ok", "data-consultas": "activas" }, `Activas · cada ${x.queries.interval_s} s`)
+          : h("span", { class: "badge " + (x.queries.paused_by_restriction ? "b-warn" : ""), "data-consultas": "pausadas" }, x.queries.paused_by_restriction ? "Pausadas por restricción" : "Pausadas") },
+      { t: "Destinos", f: (x) => (x.targets || []).join(", ") || "—" }], n.nodes),
+    h("h3", {}, "Consultas recientes y el nodo que las ejecutó"),
+    (n.history || []).length ? table([{ t: "Cuándo", f: (x) => fmtTime(new Date(x.ts * 1000).toISOString()) },
+      { t: "Ejecutó el nodo", f: (x) => h("b", { "data-ejecuto": x.node_id }, x.node_name || x.node_id) },
+      { t: "Destino", f: (x) => `${x.target} (${x.kind})` },
+      { t: "Resultado", f: (x) => h("span", { class: "badge " + (x.outcome === "ok" ? "b-ok" : "b-warn") }, x.outcome + (x.http_status ? ` · HTTP ${x.http_status}` : "")) },
+      { t: "Origen", f: (x) => x.origin }], n.history.slice(0, 8)) : h("p", { class: "muted" }, "Todavía no hay consultas."),
+    (n.events || []).length ? h("div", {}, h("h3", {}, "Desconexiones, recuperaciones y restricciones"),
+      table([{ t: "Cuándo", f: (e) => fmtTime(new Date(e.ts * 1000).toISOString()) }, { t: "Nodo", f: (e) => e.node_id },
+        { t: "Tipo", f: (e) => { const v = NODO_EVENTO[e.kind] || ["", e.kind]; return h("span", { class: "badge " + v[0], "data-evento": e.kind }, v[1]); } },
+        { t: "Detalle", f: (e) => e.text }], n.events.slice(0, 6))) : null);
+}
+
 async function viewJornada() {
-  const [j, d, redDet, lista, st, citas, vent, cont] = await Promise.all([api("/api/jornada"), api("/api/cauce/resumen"), api("/api/red").catch(() => null),
+  const [j, d, redDet, lista, st, citas, vent, cont, nodos] = await Promise.all([api("/api/jornada"), api("/api/cauce/resumen"), api("/api/red").catch(() => null),
     api("/api/expedientes?limit=500"), api("/api/forms-puesto"), api("/api/planificador/jornada").catch(() => null),
-    api("/api/ventanilla").catch(() => null), api("/api/red/continuidad").catch(() => null)]);
+    api("/api/ventanilla").catch(() => null), api("/api/red/continuidad").catch(() => null), api("/api/red/nodos").catch(() => null)]);
   const forms = d.forms || {}, ais = d.aislamiento || {}, e = JORNADA_E[j.estado] || ["", j.estado];
   // situación en Forms: la misma consulta y la misma memoria que la Cola (no se repite trabajo entre las dos pantallas)
   const c = colaS();
@@ -183,6 +214,7 @@ async function viewJornada() {
         { t: "Lugares", num: true, f: (r) => r.unidades === null || r.unidades === undefined ? "—" : num(r.unidades) }, { t: "Uso", f: (r) => r.consumo.replace(/_/g, " ").toLowerCase() },
         { t: "Detectado", f: (r) => fmtTime(r.detectado_en) }], j.disponibilidad.recientes) : null)),
     h("div", { class: "section", id: "jornada-continuidad" }, card("Conexión que usa el motor", jornadaContinuidad(cont))),
+    h("div", { class: "section", id: "jornada-nodos" }, card("Nodos remotos: quién ejecuta cada consulta", jornadaNodos(nodos))),
     h("div", { class: "section" }, card("Conexiones físicas", cauceConexiones(redDet))),
     h("div", { class: "section", id: "jornada-verificadas" }, card("Citas verificadas por Forms en el sistema de citas de laboratorio",
       h("p", { class: "muted" }, "Confirmadas con una consulta de solo lectura al sistema de destino (correo y, cuando hay dato, identidad, servicio, fecha y hora). No son un simple acuse de formulario."),

@@ -32,6 +32,13 @@ def continuidad(user: CurrentUser = Depends(current_user)):
     return rc.resumen()
 
 
+@router.get("/nodos")
+def nodos(user: CurrentUser = Depends(current_user)):
+    """E21: nodos remotos autorizados (otros domicilios, por Tailscale) y qué nodo ejecuta cada consulta. Solo lectura."""
+    from ..red_lectura import continuidad as rc
+    return rc.nodos()
+
+
 class ResolverIn(BaseModel):
     nota: str
     confirmar: str

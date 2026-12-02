@@ -106,6 +106,24 @@ def resumen(env: Optional[Mapping[str, str]] = None) -> dict:
     return {"motor": motor, "consultas": ult, "motor_responde": motor is not None}
 
 
+def nodos(env: Optional[Mapping[str, str]] = None) -> dict:
+    """E21 · Nodos remotos de Network Engine (permiso read, sin IP ni credenciales): qué nodo ejecuta cada consulta
+    autorizada, su estado y el historial. Monitor SOLO lo muestra: no ejecuta nada en los nodos ni elige nodo."""
+    env = os.environ if env is None else env
+    ruta = (env.get("MONITOREO_NETWORK_TOKEN_FILE") or "").strip()
+    if not ruta:
+        return {"motor_responde": False, "motivo": "no_configurado"}
+    try:
+        from .emisor import _importar, _puerto
+        cc = _importar(env)
+        if not hasattr(cc.CauceReadClient, "remote_nodes"):
+            return {"motor_responde": False, "motivo": "network_engine_sin_nodos"}
+        v = cc.CauceReadClient.from_token_file(ruta, port=_puerto(env), timeout=2.0).remote_nodes()
+    except Exception as e:  # noqa: BLE001
+        return {"motor_responde": False, "motivo": type(e).__name__}
+    return {"motor_responde": True, **v}
+
+
 def reiniciar_para_pruebas() -> None:
     with _lock:
         _cache.update(en=0.0, v=None)
