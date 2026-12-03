@@ -95,6 +95,23 @@ class Lab:
         with self.db.session() as s:
             from monitoreo.models import Expediente, Operator, User
             e = s.get(Expediente, eid)
+            if e.operator_id is None:   # DIAGNOSTICO (solo rama de investigacion)
+                import json
+                from sqlalchemy import select, text
+                from monitoreo.models import Assignment, ChangeEvent, Request, SlotState
+                req = s.get(Request, e.request_id) if e.request_id else None
+                asg = [(a.id, a.status, a.operator_id, a.slot_id) for a in s.scalars(
+                    select(Assignment).where(Assignment.request_id == e.request_id))] if req else []
+                todas = [(a.id, a.status, a.operator_id, a.request_id, a.slot_id) for a in s.scalars(select(Assignment))]
+                slots = [(x.id, x.name[-24:], x.available, x.held) for x in s.scalars(select(SlotState).order_by(SlotState.id))]
+                ops = [(o.id, o.name, o.max_concurrent, o.regions) for o in s.scalars(select(Operator))]
+                print("DIAGFALLO " + json.dumps({
+                    "exp": {"id": e.id, "estado": e.estado, "region": getattr(e, "region", None), "tramite": getattr(e, "tipo_tramite", None),
+                            "registro": getattr(e, "id_registro_previo", None)},
+                    "req": None if req is None else {"id": req.id, "status": req.status, "attempts": getattr(req, "attempts", None),
+                                                    "region": getattr(req, "region", None), "resource_type": req.resource_type, "conditions": req.conditions, "last_error": req.last_error},
+                    "asig_solicitud": asg, "asig_todas": todas, "slots": slots, "operadores": ops,
+                    "eventos": s.scalar(select(text("count(*)")).select_from(ChangeEvent))}, default=str))
             op = s.get(Operator, e.operator_id)
             return s.get(User, op.user_id).username
 

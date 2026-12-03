@@ -7,10 +7,14 @@ on:
 permissions:
   contents: read
 jobs:
-  fechas:
-    name: Fallo de asignacion con fechas controladas (Linux, PostgreSQL)
+  suite:
+    name: Suite completa con PostgreSQL - fecha ${{ matrix.fecha }}
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        fecha: ["real", "2026-12-02 12:00:00", "2026-12-10 12:00:00"]
     services:
       postgres:
         image: postgres:16
@@ -29,15 +33,12 @@ jobs:
           python-version: "3.12"
       - run: "python -m pip install --only-binary=:all: -r requirements-postgres.txt"
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq faketime
-      - name: Modulo completo con fecha real
+      - name: Suite completa
         run: |
           set +e
           date -u
-          python -m pytest -q -p no:cacheprovider --tb=line -rf tests/test_captura_dia.py 2>&1 | tail -6 | cut -c1-300
-      - name: Modulo completo con fechas controladas
-        run: |
-          set +e
-          for f in "2026-12-02 12:00:00" "2026-12-03 12:00:00" "2026-12-04 12:00:00"; do
-            echo "=== faketime @$f (UTC)"
-            TZ=UTC faketime -f "@$f" python -m pytest -q -p no:cacheprovider --tb=line -rf tests/test_captura_dia.py 2>&1 | tail -4 | cut -c1-300
-          done
+          if [ "${{ matrix.fecha }}" = "real" ]; then PRE=""; else PRE="faketime -f @${{ matrix.fecha }}"; fi
+          TZ=UTC $PRE python -m pytest -q -p no:cacheprovider --tb=short -rf tests > salida.txt 2>&1
+          echo "rc=$?"
+          grep -E "^FAILED|passed|failed" salida.txt | cut -c1-300
+          grep -E "^DIAGFALLO" salida.txt | cut -c1-2500
