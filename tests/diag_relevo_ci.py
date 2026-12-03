@@ -14,7 +14,7 @@ from monitoreo.engine.scheduler import Scheduler
 from .helpers import Harness, make_source
 
 
-@pytest.mark.parametrize("vuelta", range(12))
+@pytest.mark.parametrize("vuelta", range(30))
 def test_diag_relevo(db, rng, vuelta, monkeypatch):
     make_source(db, interval_s=0.3)
     h = Harness(db, rng)
@@ -65,6 +65,4 @@ def test_diag_relevo(db, rng, vuelta, monkeypatch):
         return roles, stop_ms, lider_ms, ciclo_ms
 
     roles, stop_ms, lider_ms, ciclo_ms = asyncio.run(scenario())
-    print("DIAG " + json.dumps({"backend": db.engine.dialect.name, "vuelta": vuelta, "roles_antes": roles, "stop_lider_ms": stop_ms,
-                                "s2_lider_tras_stop_ms": lider_ms, "recuperacion_ms": rec_ms, "acquire_max_ms": max(acq_ms or [0]),
-                                "acquire_n": len(acq_ms), "ultimo_ciclo_ms": ciclo_ms, "pasa_con_1s": bool(lider_ms is not None and lider_ms <= 1000)}))
+    print(f"DIAG {db.engine.dialect.name[:4]} v{vuelta:02d} stop={stop_ms} lider={lider_ms} rec={rec_ms} acqmax={max(acq_ms or [0])} n={len(acq_ms)} ciclo={ciclo_ms}")

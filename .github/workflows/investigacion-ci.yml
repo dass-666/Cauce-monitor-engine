@@ -26,9 +26,9 @@ jobs:
           & "$env:PGBIN\psql.exe" -U postgres -h localhost -c "CREATE DATABASE monitoreo_test"
           "MONITOREO_TEST_PG=postgresql+psycopg://postgres:root@localhost:5432/monitoreo_test" >> $env:GITHUB_ENV
       - run: "python -m pip install --only-binary=:all: -r requirements-postgres.txt"
-      - name: Relevo medido (12 vueltas, SQLite y PostgreSQL)
+      - name: Relevo medido (30 vueltas, SQLite y PostgreSQL)
         run: |
-          python -m pytest tests/diag_relevo_ci.py -s -q -p no:cacheprovider 2>&1 | Select-String "DIAG|passed|failed"
+          python -m pytest tests/diag_relevo_ci.py -s -q -p no:cacheprovider 2>&1 | Where-Object { $_ -match "DIAG|passed|failed" }
   http-windows:
     name: Integración HTTP rápida · Windows · salida completa
     runs-on: windows-latest
