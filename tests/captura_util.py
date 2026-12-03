@@ -30,6 +30,17 @@ def siguiente_registro() -> int:
     return next(_n)
 
 
+def elegir_registro(tramites_en_orden, libres_por_tramite, minimo=4):
+    """Primer índice cuyo trámite tiene al menos `minimo` unidades libres; None si ninguno.
+
+    Función pura (sin portal ni base de datos): la prueba determinista de la selección usa solo esto."""
+    buenos = {t for t, v in libres_por_tramite.items() if v >= minimo}
+    for i, t in enumerate(tramites_en_orden):
+        if t in buenos:
+            return i
+    return None
+
+
 class Lab:
     """Motor (API + ciclo manual) apuntando a un portal de prueba que corre en otro proceso."""
 
@@ -110,6 +121,30 @@ class Lab:
         r = self.c.post(f"/api/reservaciones/{rid}/seleccionar", headers=h, json={"horario": hs[0]["id"]})
         assert r.status_code == 200, r.text
         return rid, hs
+
+
+    def registro_con_cupo(self, region: str = "NORTE", minimo: int = 4) -> int:
+        """Número de registro cuyo trámite tiene cupo en `region` según lo último que vio el motor.
+
+        El portal de laboratorio siembra sus registros y su disponibilidad con la fecha de hoy y un generador
+        cuyo orden de consumo cambia con el día de la semana: el trámite de un registro (y los cupos de cada
+        trámite) NO son fijos. Una prueba que necesita dos asignaciones no puede suponer que un trámite
+        cualquiera tenga cupo para dos; aquí se elige uno que sí lo tenga, sin tocar el portal."""
+        from sqlalchemy import select
+        from monitoreo.models import SlotState
+        self.ciclo()
+        with self.db.session() as s:
+            libres: dict[str, int] = {}
+            for x in s.scalars(select(SlotState).where(SlotState.region == region)):
+                t = (x.attributes or {}).get("tramite")
+                libres[t] = libres.get(t, 0) + max(0, (x.available or 0) - (x.held or 0))
+        n0 = siguiente_registro()
+        orden = [self.portal.registro(n0 + k)["tramite"] for k in range(30)]
+        i = elegir_registro(orden, libres, minimo)
+        assert i is not None, f"ningún trámite de {region} tiene {minimo} unidades libres: {libres}"
+        for _ in range(i):
+            siguiente_registro()
+        return n0 + i
 
 
 MANUALES = {"clave_identidad": "QXZ482915", "acepto_privacidad": "si"}   # ficticios; nunca deben guardarse
