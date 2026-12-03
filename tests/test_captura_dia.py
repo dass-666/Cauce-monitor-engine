@@ -636,9 +636,10 @@ def test_v17_supervision_agrupada_da_las_mismas_cifras_que_por_operador(lab):
     from monitoreo.db import utcnow
     from monitoreo.engine.params import get_params
     from monitoreo.models import ExpedienteEvento, Reservacion
-    eid, u, h = asignado(lab)
+    # El portal de laboratorio siembra trámites y cupos con la fecha de hoy: se elige un registro con cupo para dos.
+    eid, u, h = asignado(lab, n=lab.registro_con_cupo())
     lab.hasta_fecha(eid, h)
-    eid2, u2, h2 = asignado(lab)
+    eid2, u2, h2 = asignado(lab, n=lab.registro_con_cupo())
     with lab.db.session() as s:                              # un error de captura y una reasignación
         r = s.scalar(select(Reservacion).where(Reservacion.expediente_id == eid))
         r.error_codigo = "RED"
@@ -736,3 +737,36 @@ def test_e14_redistribuir_y_confirmar_a_la_vez_nunca_liberan_una_confirmacion_en
     assert any(x.get("asignacion") == aid and "confirmación" in x["motivo"] for x in r["no_liberadas"]), r
     with lab.db.session() as s:
         assert s.get(Assignment, aid).status in ("ACTIVA", "EN_PROCESO")
+
+
+# --- Regresión: la prueba de supervisión no debe depender del trámite sembrado por el portal -------------------
+
+import pytest as _pytest
+
+from .captura_util import elegir_registro
+
+
+@_pytest.mark.parametrize("orden, libres, esperado", [
+    # El caso que falló el 3 de diciembre de 2026 (jueves): «constancia» en NORTE solo tenía 1 cupo.
+    (["constancia", "constancia", "alta"], {"constancia": 1, "alta": 17, "renovacion": 12}, 2),
+    # Otro día de la semana: el primer trámite ya tiene cupo y se elige.
+    (["alta", "constancia"], {"constancia": 1, "alta": 17, "renovacion": 12}, 0),
+    (["renovacion", "alta"], {"constancia": 0, "alta": 3, "renovacion": 12}, 0),
+    # Ningún trámite alcanza el mínimo: se avisa (None) en vez de elegir uno sin cupo.
+    (["constancia", "alta"], {"constancia": 1, "alta": 3}, None),
+])
+def test_elegir_registro_solo_con_cupo_suficiente(orden, libres, esperado):
+    assert elegir_registro(orden, libres, minimo=4) == esperado
+
+
+def test_registro_con_cupo_devuelve_un_tramite_con_cupo_en_el_motor(lab):
+    """Con el portal real del laboratorio (cualquier fecha): el registro elegido tiene un trámite con ≥ 4 unidades
+    libres en NORTE según el motor,; la elección no depende de la fecha ni del orden de la suite."""
+    from sqlalchemy import select
+    from monitoreo.models import SlotState
+    n = lab.registro_con_cupo(minimo=4)
+    tramite = lab.portal.registro(n)["tramite"]
+    with lab.db.session() as s:
+        libres = sum(max(0, (x.available or 0) - (x.held or 0)) for x in s.scalars(
+            select(SlotState).where(SlotState.region == "NORTE")) if (x.attributes or {}).get("tramite") == tramite)
+    assert libres >= 4, (tramite, libres)
