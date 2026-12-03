@@ -25,7 +25,7 @@ jobs:
           $env:PGPASSWORD = "root"
           & "$env:PGBIN\psql.exe" -U postgres -h localhost -c "CREATE DATABASE monitoreo_test"
           "MONITOREO_TEST_PG=postgresql+psycopg://postgres:root@localhost:5432/monitoreo_test" >> $env:GITHUB_ENV
-      - run: python -m pip install --only-binary=:all: -r requirements-postgres.txt
+      - run: "python -m pip install --only-binary=:all: -r requirements-postgres.txt"
       - name: Relevo medido (12 vueltas, SQLite y PostgreSQL)
         run: |
           python -m pytest tests/diag_relevo_ci.py -s -q -p no:cacheprovider 2>&1 | Select-String "DIAG|passed|failed"
@@ -41,7 +41,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: python -m pip install --only-binary=:all: -r requirements-postgres.txt
+      - run: "python -m pip install --only-binary=:all: -r requirements-postgres.txt"
       - name: Escenario rápido con la salida a la vista
         run: |
           set +e
