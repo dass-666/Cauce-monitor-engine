@@ -94,3 +94,20 @@ def test_otro_operador_no_declara_en_operacion_ajena(lab):
     k = lista_sin_via(lab, lab.ops["op1"])
     otro = next(v for n, v in lab.ops.items() if n != "op1")
     assert declarar(lab, otro, k["rid"], "ABC-1234").status_code == 404
+
+
+def test_la_confirmacion_asistida_no_sustituye_una_operacion_de_forms(lab):
+    """Decisión de Diego (03-12, opción A): un folio sin vía de verificación NUNCA termina como cita CONFIRMADA.
+    Antes, «Abrir revisión» de la asistida cancelaba la operación que Forms dejó lista y permitía registrar el folio
+    como CONFIRMADA. Ahora se niega (409) y la operación de Forms queda intacta; la asistida sin Forms no cambia."""
+    h = lab.ops["op1"]
+    k = lista_sin_via(lab, h)
+    r = lab.c.post(f"/api/expedientes/{k['exp_id']}/asistida/abrir", headers=h)
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["codigo"] == "OPERACION_DE_FORMS", r.text
+    nada_confirmado(lab, k)
+    # con un folio ya declarado, tampoco
+    assert declarar(lab, h, k["rid"], "ABC-1234").status_code == 200
+    r = lab.c.post(f"/api/expedientes/{k['exp_id']}/asistida/abrir", headers=h)
+    assert r.status_code == 409 and r.json()["detail"]["codigo"] == "OPERACION_DE_FORMS", r.text
+    nada_confirmado(lab, k)
