@@ -29,16 +29,15 @@ jobs:
           python-version: "3.12"
       - run: "python -m pip install --only-binary=:all: -r requirements-postgres.txt"
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq faketime
-      - name: Fecha real (diagnostico y la prueba original)
+      - name: Modulo completo con fecha real
         run: |
           set +e
           date -u
-          python -m pytest -q -p no:cacheprovider -s tests/diag_asignacion_ci.py 2>&1 | grep -E "DIAG|passed|failed|Error" | cut -c1-900
-          python -m pytest -q -p no:cacheprovider "tests/test_captura_dia.py::test_v17_supervision_agrupada_da_las_mismas_cifras_que_por_operador" 2>&1 | tail -3
-      - name: Fechas controladas (Python y portal; PostgreSQL conserva su reloj)
+          python -m pytest -q -p no:cacheprovider --tb=line -rf tests/test_captura_dia.py 2>&1 | tail -6 | cut -c1-300
+      - name: Modulo completo con fechas controladas
         run: |
           set +e
-          for f in "2026-12-02 12:00:00" "2026-12-02 23:55:00" "2026-12-03 00:05:00" "2026-12-03 12:00:00" "2026-12-04 12:00:00" "2026-12-10 12:00:00"; do
+          for f in "2026-12-02 12:00:00" "2026-12-03 12:00:00" "2026-12-04 12:00:00"; do
             echo "=== faketime @$f (UTC)"
-            TZ=UTC faketime -f "@$f" python -m pytest -q -p no:cacheprovider "tests/test_captura_dia.py::test_v17_supervision_agrupada_da_las_mismas_cifras_que_por_operador" 2>&1 | tail -1
+            TZ=UTC faketime -f "@$f" python -m pytest -q -p no:cacheprovider --tb=line -rf tests/test_captura_dia.py 2>&1 | tail -4 | cut -c1-300
           done
