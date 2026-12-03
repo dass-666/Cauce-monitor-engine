@@ -1,5 +1,5 @@
-"""DIAGNÓSTICO (solo rama de investigación): mide el relevo entre dos planificadores con tiempos reales.
-No afirma nada: imprime una línea DIAG por vuelta para decidir la causa con datos."""
+"""DIAGN??STICO (solo rama de investigaci??n): mide el relevo entre dos planificadores con tiempos reales.
+No afirma nada: imprime una l??nea DIAG por vuelta para decidir la causa con datos."""
 import asyncio
 import json
 import time
