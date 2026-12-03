@@ -1,0 +1,53 @@
+# SOLO RAMA DE INVESTIGACIÓN (no va a master): mide con datos los dos fallos conocidos de la CI.
+name: Investigación CI (temporal)
+on:
+  push:
+    branches: ["claude/investigacion-ci-monitor"]
+permissions:
+  contents: read
+jobs:
+  relevo-windows-pg:
+    name: Relevo de planificadores · Windows · PostgreSQL de la imagen
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Iniciar el PostgreSQL de la imagen
+        run: |
+          if (-not $env:PGBIN) { Write-Host "::warning::La imagen no trae PostgreSQL"; exit 1 }
+          Get-Service postgresql* | Set-Service -StartupType Manual -PassThru | Start-Service
+          $env:PGPASSWORD = "root"
+          & "$env:PGBIN\psql.exe" -U postgres -h localhost -c "CREATE DATABASE monitoreo_test"
+          "MONITOREO_TEST_PG=postgresql+psycopg://postgres:root@localhost:5432/monitoreo_test" >> $env:GITHUB_ENV
+      - run: python -m pip install --only-binary=:all: -r requirements-postgres.txt
+      - name: Relevo medido (12 vueltas, SQLite y PostgreSQL)
+        run: |
+          python -m pytest tests/diag_relevo_ci.py -s -q -p no:cacheprovider 2>&1 | Select-String "DIAG|passed|failed"
+  http-windows:
+    name: Integración HTTP rápida · Windows · salida completa
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install --only-binary=:all: -r requirements-postgres.txt
+      - name: Escenario rápido con la salida a la vista
+        run: |
+          set +e
+          python scripts/integracion_http.py --rapido --salida resultados/http_1 > http_1.txt 2>&1
+          echo "RC=$?"
+          echo "--- últimas 80 líneas"
+          tail -80 http_1.txt
+          echo "--- líneas con FALLO o resultado"
+          grep -E "FALLO|resultado en" http_1.txt; echo "grep rc=$?"
