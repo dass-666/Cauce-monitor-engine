@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fecha: ["real", "2026-12-02 12:00:00", "2026-12-10 12:00:00"]
+        fecha: ["2026-12-02 12:00:00", "2026-12-10 12:00:00"]
     services:
       postgres:
         image: postgres:16
@@ -37,8 +37,7 @@ jobs:
         run: |
           set +e
           date -u
-          if [ "${{ matrix.fecha }}" = "real" ]; then PRE=""; else PRE="faketime -f @${{ matrix.fecha }}"; fi
-          TZ=UTC $PRE python -m pytest -q -p no:cacheprovider --tb=short -rf tests > salida.txt 2>&1
+          TZ=UTC faketime -f "@${{ matrix.fecha }}" python -m pytest -q -p no:cacheprovider --tb=short -rf tests > salida.txt 2>&1
           echo "rc=$?"
           grep -E "^FAILED|passed|failed" salida.txt | cut -c1-300
           grep -E "^DIAGFALLO" salida.txt | cut -c1-2500
