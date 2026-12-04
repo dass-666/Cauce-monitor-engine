@@ -61,9 +61,22 @@ GRUPO = {PREPARADA: "en_proceso", DATOS_ENVIADOS: "en_proceso", RETENIDA: "pendi
 DIA_NO_DISPONIBLE = ("DIA_AGOTADO", "DIA_DESHABILITADO", "DIA_NO_HABILITADO")
 
 
+FOLIO_PENDIENTE = "PENDIENTE_DE_VERIFICACION"
+FOLIO_DECLARADO_PENDIENTE = ("Esta operación tiene un folio DECLARADO pendiente de verificación: puede existir una cita "
+                             "en el portal. No se descarta, no se repite y no se confirma por otro camino; la "
+                             "verificación del folio o un administrador la resuelven")
+
+
+def declaracion_pendiente(res: Reservacion | None) -> bool:
+    """Operación de Forms con un folio declarado por el operador (portal sin vía de verificación) aún sin verificar.
+    Igual que una confirmación en verificación: puede haber una cita en el portal, así que bloquea el expediente."""
+    return (res is not None and res.estado == PREPARADA
+            and ((res.evidencia or {}).get("folio_declarado") or {}).get("estado") == FOLIO_PENDIENTE)
+
+
 def viva_bloquea(s, exp_id: int) -> bool:
-    return s.scalar(select(Reservacion.id).where(Reservacion.viva_expediente_id == exp_id,
-                                                 Reservacion.estado.in_(BLOQUEANTES))) is not None
+    r = s.scalar(select(Reservacion).where(Reservacion.viva_expediente_id == exp_id))
+    return r is not None and (r.estado in BLOQUEANTES or declaracion_pendiente(r))
 
 
 class ErrorReservacion(Exception):
@@ -212,6 +225,8 @@ def _datos_intento(db: Database, res_id: int, user, estados: tuple, now: datetim
         _exigir_proveedor(s, res)
         if res.estado not in estados:
             raise ErrorReservacion(409, f"La reservación está {res.estado}")
+        if declaracion_pendiente(res):
+            raise ErrorReservacion(409, FOLIO_DECLARADO_PENDIENTE, {"codigo": "FOLIO_DECLARADO_PENDIENTE"})
         exp = s.get(Expediente, res.expediente_id)
         cs.exigir(s, exp, now or utcnow(), "operar con el portal", error_cls=ErrorReservacion)
         s.expunge(exp)
@@ -315,6 +330,8 @@ def enviar_datos(db: Database, res_id: int, user, now: datetime, revisado: bool,
         res = s.get(Reservacion, res_id)
         if res.estado not in (PREPARADA, DATOS_ENVIADOS, FECHA_ELEGIDA):
             raise ErrorReservacion(409, f"La reservación cambió a {res.estado} mientras tanto")
+        if declaracion_pendiente(res):          # se declaró un folio mientras se hablaba con el portal
+            raise ErrorReservacion(409, FOLIO_DECLARADO_PENDIENTE, {"codigo": "FOLIO_DECLARADO_PENDIENTE"})
         res.estado, res.sesion_portal, res.error_codigo, res.error, res.updated_at = DATOS_ENVIADOS, sesion, None, None, now
         res.conexion = conexion_usada                  # el resto de la sesión sigue por esta conexión
         if res.modo == "POR_DIA":
@@ -699,6 +716,9 @@ def cancelar(db: Database, res_id: int, user, now: datetime) -> dict:
     with db.session() as s:
         res = _res_visible(s, res_id, user)
         estado, folio, sesion, modo = res.estado, res.folio, res.sesion_portal, res.modo
+        if declaracion_pendiente(res) and not user.is_admin:
+            # solo un administrador la descarta (p. ej. un folio declarado por error), con su constancia intacta
+            raise ErrorReservacion(409, FOLIO_DECLARADO_PENDIENTE, {"codigo": "FOLIO_DECLARADO_PENDIENTE"})
         if estado == CONFIRMADA:
             _exigir_proveedor(s, res)          # cancelar en el portal: solo desde la instancia de su proveedor
     if estado in (PREPARADA, DATOS_ENVIADOS, RETENIDA, FECHA_ELEGIDA):

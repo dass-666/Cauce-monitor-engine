@@ -363,6 +363,23 @@ function coincidenciaForms(k) {
     k.folio ? h("p", {}, "Folio: ", h("b", { id: "autorrelleno-folio" }, k.folio)) : null);
 }
 
+// «Cita confirmada» SOLO cuando la respuesta del servidor lo demuestra: la reservación viene CONFIRMADA y con folio
+// (y, si se verificó un folio declarado, su constancia viene VERIFICADA con ese mismo folio). Un 2xx sin eso no es cita.
+function citaConfirmadaEn(r) {
+  const res = r && r.reservacion;
+  if (!(res && res.estado === "CONFIRMADA" && res.folio)) return false;
+  if (r.declarado) return r.declarado.estado === "VERIFICADA" && r.declarado.folio === res.folio;
+  return true;
+}
+
+function avisoTrasFolio(r) {
+  if (citaConfirmadaEn(r)) return toast(`Folio ${r.reservacion.folio} comprobado con el portal: cita confirmada`, 4000);
+  const d = r && r.declarado;
+  if (d) return toast(d.estado === "PENDIENTE_DE_VERIFICACION" ? `Folio ${d.folio}: sigue PENDIENTE DE VERIFICACIÓN (no es una cita confirmada)`
+    : `Folio ${d.folio}: ${d.estado}. No es una cita confirmada`, 6000);
+  return toast("El servidor no confirmó la cita: revisa el estado de la operación antes de seguir", 6000);
+}
+
 function folioVerificado(k, a) {
   const f1 = h("input", { id: "folio-forms", autocomplete: "off", placeholder: "Folio que muestra el portal" });
   const f2 = h("input", { id: "folio-forms-2", autocomplete: "off", placeholder: "Vuelve a teclearlo" });
@@ -370,8 +387,7 @@ function folioVerificado(k, a) {
   const boton = h("button", { class: "btn primary", id: "btn-folio-forms", onclick: async () => {
     boton.disabled = true; errs.textContent = "";
     try {
-      await api(`/api/autorrelleno/reservaciones/${k.reservacion_id}/folio`, { method: "POST", body: { folio: f1.value, folio_confirmacion: f2.value } });
-      toast("Folio comprobado con el portal: cita confirmada", 4000);
+      avisoTrasFolio(await api(`/api/autorrelleno/reservaciones/${k.reservacion_id}/folio`, { method: "POST", body: { folio: f1.value, folio_confirmacion: f2.value } }));
       refresh(true, true);
     } catch (err) { errs.textContent = err.message; boton.disabled = false; }
   } }, "Registrar folio");
@@ -392,9 +408,8 @@ function folioDeclarado(k) {
     const reintentar = h("button", { class: "btn", id: "btn-verificar-declarado", onclick: async () => {
       reintentar.disabled = true; errs.textContent = "";
       try {
-        await api(`/api/autorrelleno/reservaciones/${k.reservacion_id}/folio-declarado/verificar`, { method: "POST" });
-        toast("Folio comprobado con el portal: cita confirmada", 4000);
-      } catch (err) { errs.textContent = err.message; }
+        avisoTrasFolio(await api(`/api/autorrelleno/reservaciones/${k.reservacion_id}/folio-declarado/verificar`, { method: "POST" }));
+      } catch (err) { errs.textContent = err.message; toast("⚠ " + err.message, 6000); }  // la pantalla se refresca
       refresh(true, true);
     } }, "Intentar verificar ahora");
     return h("div", { class: "section", id: "folio-declarado", "data-estado": d.estado },
@@ -413,9 +428,9 @@ function folioDeclarado(k) {
   const boton = h("button", { class: "btn primary", id: "btn-folio-declarado", onclick: async () => {
     boton.disabled = true; errs.textContent = "";
     try {
-      await api(`/api/autorrelleno/reservaciones/${k.reservacion_id}/folio-declarado`, { method: "POST",
+      const r = await api(`/api/autorrelleno/reservaciones/${k.reservacion_id}/folio-declarado`, { method: "POST",
         body: { folio: f1.value, folio_confirmacion: f2.value, folio_visto: visto.checked } });
-      toast("Folio registrado como PENDIENTE DE VERIFICACIÓN", 4000);
+      toast(`Folio ${r.declarado.folio} registrado como PENDIENTE DE VERIFICACIÓN (no es una cita confirmada)`, 5000);
       refresh(true, true);
     } catch (err) { errs.textContent = err.message; boton.disabled = false; }
   } }, "Declarar folio");
@@ -818,6 +833,7 @@ async function viewTramitesManuales() {
 //  4. revisar posibles duplicados (administrador);
 //  5. ver el historial completo de un expediente.
 const RESULTADO_NOMBRE = { EN_PLAN_DEL_DIA: "quedó en el plan del día", CITA_CONFIRMADA: "cita confirmada",
+  FOLIO_DECLARADO: "folio declarado, pendiente de verificación (no es cita confirmada)",
   SIN_DISPONIBILIDAD: "sin días disponibles", CANCELADA: "la persona se retiró", ERROR: "error" };
 const FUENTE_NOMBRE = { expediente: "Expediente", consentimiento: "Consentimiento", cola: "Cola del motor" };
 

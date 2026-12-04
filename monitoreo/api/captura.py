@@ -340,6 +340,8 @@ def cancelar_expediente(eid: int, user: CurrentUser = Depends(current_user), db:
         viva = s.scalar(select(Reservacion).where(Reservacion.viva_expediente_id == eid))
         if viva is not None and viva.estado in (rs.CONFIRMANDO, rs.EN_VERIFICACION):
             raise HTTPException(409, {"mensaje": "Hay una confirmación en verificación: espera su resultado"})
+        if rs.declaracion_pendiente(viva) and not user.is_admin:
+            raise HTTPException(409, {"mensaje": rs.FOLIO_DECLARADO_PENDIENTE, "codigo": "FOLIO_DECLARADO_PENDIENTE"})
         if viva is not None:
             viva.estado, viva.viva_expediente_id, viva.updated_at = rs.CANCELADA, None, now
             viva.error_codigo, viva.error = "EXPEDIENTE_CANCELADO", "expediente cancelado"

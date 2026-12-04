@@ -63,8 +63,32 @@ def _propia(user, res: Reservacion | None) -> bool:
     return res is not None and (user.is_admin or (user.operator_id is not None and res.operator_id == user.operator_id))
 
 
+def _bloquear(s, res_id: int) -> Reservacion | None:
+    """Lee la reservación con candado de fila (PostgreSQL: SELECT ... FOR UPDATE; en SQLite la transacción ya es
+    BEGIN IMMEDIATE). Dos peticiones sobre la misma operación quedan en fila: la segunda ve lo que hizo la primera."""
+    return s.scalar(select(Reservacion).where(Reservacion.id == res_id).with_for_update())
+
+
+def _pendiente_de(res: Reservacion, previo: CapturaManual | None) -> str | None:
+    """Folio de la declaración abierta de esta operación (en la reservación o en capturas_manuales), o None."""
+    dec = (res.evidencia or {}).get("folio_declarado") or {}
+    if dec.get("estado") == PENDIENTE:
+        return dec.get("folio")
+    if previo is not None and previo.estado == "DECLARADA":
+        return previo.folio
+    return None
+
+
+def _antes_de_marcar(s, res_id: int) -> None:
+    """Punto de prueba: entre la inserción de la constancia y la marca en la reservación (no hace nada)."""
+
+
 def declarar(db: Database, user, res_id: int, folio: str, folio_confirmacion: str, folio_visto: bool,
              now: datetime) -> dict:
+    """Atómico e idempotente: la constancia y la marca en la reservación se escriben en UNA transacción, con la fila
+    de la reservación bloqueada y una actualización condicional (estado y versión leídos). Si la reservación cambió
+    entre medias, rowcount != 1 y se revierte TODO (también la constancia). Repetir el mismo folio devuelve la misma
+    declaración (repetido=True); un folio distinto sobre una operación ya declarada se niega (YA_DECLARADO)."""
     f1, f2 = normalizar_folio(folio), normalizar_folio(folio_confirmacion)
     if not f1 or f1 != f2:
         raise ErrorFolio(422, "FOLIOS_DISTINTOS", "Teclea el mismo folio dos veces.")
@@ -75,15 +99,16 @@ def declarar(db: Database, user, res_id: int, folio: str, folio_confirmacion: st
                          "registra.")
     actor = f"user:{user.username}"
     with db.session() as s:
-        res = s.get(Reservacion, res_id)
+        res = _bloquear(s, res_id)
         if not _propia(user, res):
             raise ErrorFolio(404, "NO_ENCONTRADA", "Reservación no encontrada.")
         previo = de_reservacion(s, res_id, res.expediente_id)
-        if previo is not None and previo.estado == "DECLARADA":
-            if previo.folio == f1:
-                return {"declarado": vista(previo), "repetido": True}
+        abierto = _pendiente_de(res, previo)
+        if abierto is not None:
+            if abierto == f1 and previo is not None and previo.folio == f1:
+                return {"declarado": vista(previo), "repetido": True, "reservacion": rs.vista(res)}
             raise ErrorFolio(409, "YA_DECLARADO", "Esta operación ya tiene un folio declarado pendiente de "
-                             f"verificación ({previo.folio}). No se registra otro.")
+                             f"verificación ({abierto}). No se registra otro.")
         if res.estado != rs.PREPARADA:
             raise ErrorFolio(409, "ESTADO_NO_PERMITIDO", f"La reservación está {res.estado}: no se declara un folio.")
         el = s.scalar(select(PlanElemento).where(PlanElemento.reservacion_id == res_id,
@@ -101,6 +126,7 @@ def declarar(db: Database, user, res_id: int, folio: str, folio_confirmacion: st
         if cs.vigente(s, exp, now) is None:
             m = cs.motivo_bloqueo(s, exp, now)
             raise ErrorFolio(409, m["codigo"], m["mensaje"])
+        version, evid = res.updated_at, dict(res.evidencia or {})
         sitio = forms.get("sitio") or "desconocido"
         c = CapturaManual(creada=now, adaptador=f"portal:{sitio}"[:32], expediente_id=exp.id, atencion_id=None,
                           operador=user.username[:64], folio=f1, fecha=el.fecha_asignada,
@@ -113,57 +139,99 @@ def declarar(db: Database, user, res_id: int, folio: str, folio_confirmacion: st
         try:
             s.flush()
         except IntegrityError:
-            s.rollback()
             raise ErrorFolio(409, "FOLIO_DUPLICADO", "Ese folio ya está registrado para este portal en Monitor: no "
-                             "se registra dos veces.") from None
+                             "se registra dos veces.") from None      # la sesión revierte la transacción completa
+        _antes_de_marcar(s, res_id)
         t = Reservacion.__table__
-        s.execute(update(t).where(t.c.id == res_id, t.c.estado == rs.PREPARADA).values(
-            evidencia={**(res.evidencia or {}), "folio_declarado": {
+        mismo = t.c.updated_at == version if version is not None else t.c.updated_at.is_(None)
+        n = s.execute(update(t).where(t.c.id == res_id, t.c.estado == rs.PREPARADA, mismo).values(
+            evidencia={**evid, "folio_declarado": {
                 "captura_id": c.id, "folio": f1, "estado": PENDIENTE, "operador": user.username,
                 "registrado_en": now.isoformat() + "Z", "portal": sitio, "procedencia": PROCEDENCIA}},
-            updated_at=now))
+            updated_at=now)).rowcount
+        if n != 1:
+            # La reservación cambió entre la lectura y la escritura: se revierte la transacción completa
+            # (la constancia insertada arriba incluida) al salir de la sesión con la excepción.
+            raise ErrorFolio(409, "CAMBIO_CONCURRENTE", "La operación cambió mientras se registraba el folio: no se "
+                             "registró nada. Vuelve a abrirla y comprueba su estado.")
         ex.evento(s, exp.id, "FOLIO_DECLARADO", actor, now, reservacion_id=res_id, folio=f1, portal=sitio,
                   estado=PENDIENTE, procedencia=PROCEDENCIA, es_cita=False)
         security.audit(s, user.username, "folio_declarado", f1,
                        {"reservacion_id": res_id, "captura_id": c.id, "portal": sitio})
         s.flush()
-        return {"declarado": vista(c), "repetido": False}
+        s.refresh(res)
+        return {"declarado": vista(c), "repetido": False, "reservacion": rs.vista(res)}
+
+
+def _anotar(db: Database, res_id: int, cid: int, estado: str, info: dict, now: datetime) -> dict:
+    """Anota un intento de verificación en la constancia Y en la reservación, en la misma transacción.
+    estado: DECLARADA (sigue pendiente: sin vía o portal sin respuesta) o DISCREPANCIA (el portal lo contradice).
+    Si mientras tanto la reservación quedó CONFIRMADA con este mismo folio, se anota VERIFICADA (coherencia)."""
+    with db.session() as s:
+        res = _bloquear(s, res_id)
+        c = s.get(CapturaManual, cid)
+        if res is not None and res.estado == rs.CONFIRMADA and res.folio == c.folio:
+            estado, info = "VERIFICADA", {**info, "resultado": "OK", "reconciliada": True}
+        intento = {"ultimo_intento": now.isoformat() + "Z", **info}
+        if c.estado == "DECLARADA" or estado == "VERIFICADA":
+            c.estado = estado
+            if estado != "DECLARADA":
+                c.verificada_en = now
+            tipo = "FOLIO_DECLARADO_SIN_VERIFICAR" if estado == "DECLARADA" else f"FOLIO_DECLARADO_{estado}"
+            ex.evento(s, c.expediente_id, tipo[:32], "motor", now, folio=c.folio, reservacion_id=res_id,
+                      resultado=info.get("resultado"), estado=PENDIENTE if estado == "DECLARADA" else estado,
+                      es_cita=estado == "VERIFICADA")
+        c.detalle = {**(c.detalle or {}), "verificacion": intento,
+                     "estado_operacion": PENDIENTE if c.estado == "DECLARADA" else c.estado}
+        dec = ((res.evidencia or {}).get("folio_declarado") or {}) if res is not None else {}
+        if dec.get("captura_id") == cid:
+            res.evidencia = {**(res.evidencia or {}), "folio_declarado": {
+                **dec, "estado": PENDIENTE if c.estado == "DECLARADA" else c.estado, "ultimo_intento": intento}}
+            res.updated_at = now
+        s.flush()
+        return vista(c)
 
 
 def verificar(db: Database, user, res_id: int, now: datetime) -> dict:
+    """Verificación posterior de un folio declarado. Coherencia entre constancia, reservación e historial:
+    - éxito: `coincidencia._confirmar` marca CONFIRMADA y VERIFICADA en una sola transacción;
+    - fallo (el portal lo contradice): DISCREPANCIA en ambos lados, la reservación sigue PREPARADA;
+    - interrumpida (portal sin respuesta o error a mitad): todo sigue PENDIENTE, con el intento anotado;
+    - estado heredado incoherente (CONFIRMADA con este folio y constancia DECLARADA): se reconcilia aquí."""
     with db.session() as s:
-        res = s.get(Reservacion, res_id)
+        res = _bloquear(s, res_id)
         if not _propia(user, res):
             raise ErrorFolio(404, "NO_ENCONTRADA", "Reservación no encontrada.")
         c = de_reservacion(s, res_id, res.expediente_id)
         if c is None:
             raise ErrorFolio(404, "SIN_FOLIO_DECLARADO", "Esta operación no tiene un folio declarado.")
-        if c.estado != "DECLARADA":
-            return {"declarado": vista(c)}
-        cid, folio, ruta = c.id, c.folio, ruta_verificacion(res)
-
-    def anotar(estado: str, info: dict) -> dict:
+        cid, folio, ruta, estado_res, estado_c = c.id, c.folio, ruta_verificacion(res), res.estado, c.estado
+        reconciliar = estado_c == "DECLARADA" and estado_res == rs.CONFIRMADA and res.folio == folio
+        if not reconciliar and estado_c != "DECLARADA":
+            return {"declarado": vista(c), "reservacion": rs.vista(res)}
+    if reconciliar:
+        d = _anotar(db, res_id, cid, "VERIFICADA", {"resultado": "OK", "reconciliada": True}, now)
         with db.session() as s:
-            c = s.get(CapturaManual, cid)
-            c.estado = estado
-            c.detalle = {**(c.detalle or {}), "verificacion": {"ultimo_intento": now.isoformat() + "Z", **info}}
-            if estado != "DECLARADA":
-                c.verificada_en = now
-                ex.evento(s, c.expediente_id, f"FOLIO_DECLARADO_{estado}"[:32], "motor", now, folio=c.folio,
-                          reservacion_id=res_id)
-            s.flush()
-            return vista(c)
-
+            return {"declarado": d, "reservacion": rs.vista(s.get(Reservacion, res_id)), "reconciliada": True}
+    if estado_res != rs.PREPARADA:
+        raise ErrorFolio(409, "ESTADO_NO_PERMITIDO", f"La reservación está {estado_res}: no se verifica este folio.")
     if ruta is None:
-        d = anotar("DECLARADA", {"resultado": "SIN_VIA",
-                                 "motivo": "el portal no tiene una vía autorizada para comprobar folios"})
+        d = _anotar(db, res_id, cid, "DECLARADA", {"resultado": "SIN_VIA",
+                                                   "motivo": "el portal no tiene una vía autorizada para comprobar "
+                                                             "folios"}, now)
         raise ErrorFolio(409, "SIN_VERIFICACION_AUTORIZADA", "Sigue PENDIENTE DE VERIFICACIÓN: este portal no tiene "
                          "una vía autorizada para comprobar folios.", {"declarado": d})
     try:
         out = cz.verificar_folio(db, user, res_id, folio, folio, now)
     except ErrorFolio as e:
         estado = "DISCREPANCIA" if e.codigo in ("FOLIO_INEXISTENTE", "FOLIO_NO_COINCIDE") else "DECLARADA"
-        e.detalle["declarado"] = anotar(estado, {"resultado": e.codigo, "motivo": e.mensaje[:200]})
+        e.detalle["declarado"] = _anotar(db, res_id, cid, estado, {"resultado": e.codigo, "motivo": e.mensaje[:200]},
+                                         now)
         raise
-    out["declarado"] = anotar("VERIFICADA", {"resultado": "OK"})
+    except Exception:
+        _anotar(db, res_id, cid, "DECLARADA", {"resultado": "INTERRUMPIDA",
+                                               "motivo": "la verificación se interrumpió: no se marcó nada"}, now)
+        raise
+    with db.session() as s:
+        out["declarado"] = vista(s.get(CapturaManual, cid))      # _confirmar ya la dejó VERIFICADA (misma transacción)
     return out
