@@ -27,6 +27,8 @@ from urllib.parse import urlsplit
 CACHE_S = 3.0
 _lock = threading.Lock()
 _cache: dict[str, Any] = {"en": 0.0, "v": None}
+_nodos_cache: dict[str, tuple] = {}
+NODOS_TTL_S = 3.0
 _clientes: dict[str, Any] = {}
 _registro: deque = deque(maxlen=40)
 RESTRICCIONES = {401, 403, 429, 451, 503}
@@ -109,10 +111,18 @@ def resumen(env: Optional[Mapping[str, str]] = None) -> dict:
 def nodos(env: Optional[Mapping[str, str]] = None) -> dict:
     """E21 · Nodos remotos de Network Engine (permiso read, sin IP ni credenciales): qué nodo ejecuta cada consulta
     autorizada, su estado y el historial. Monitor SOLO lo muestra: no ejecuta nada en los nodos ni elige nodo."""
+    # E25: Jornada pide los nodos dos veces por repintado (su tabla y el resumen de «Estado de Cauce»): una lectura de
+    # hace menos de NODOS_TTL_S se reutiliza en vez de volver a preguntar a Network Engine. Solo con la configuración
+    # del proceso (env=None); los fallos no se guardan.
+    usar_cache = env is None
     env = os.environ if env is None else env
     ruta = (env.get("MONITOREO_NETWORK_TOKEN_FILE") or "").strip()
     if not ruta:
         return {"motor_responde": False, "motivo": "no_configurado"}
+    with _lock:
+        c = _nodos_cache.get(ruta) if usar_cache else None
+        if c and time.monotonic() - c[0] < NODOS_TTL_S:
+            return dict(c[1])
     try:
         from .emisor import _importar, _puerto
         cc = _importar(env)
@@ -121,12 +131,17 @@ def nodos(env: Optional[Mapping[str, str]] = None) -> dict:
         v = cc.CauceReadClient.from_token_file(ruta, port=_puerto(env), timeout=2.0).remote_nodes()
     except Exception as e:  # noqa: BLE001
         return {"motor_responde": False, "motivo": type(e).__name__}
-    return {"motor_responde": True, **v}
+    out = {"motor_responde": True, **v}
+    if usar_cache:
+        with _lock:
+            _nodos_cache[ruta] = (time.monotonic(), out)
+    return dict(out)
 
 
 def reiniciar_para_pruebas() -> None:
     with _lock:
         _cache.update(en=0.0, v=None)
+        _nodos_cache.clear()
         for c in _clientes.values():
             try:
                 c.close()

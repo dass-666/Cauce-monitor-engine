@@ -245,6 +245,8 @@ def create_app(db_url: str | None = None, start_engine: bool | None = None, seed
     app.include_router(cauce_router)
     from .api.jornada import router as jornada_router             # E15: panel «Jornada» (iniciar, pausar, finalizar)
     app.include_router(jornada_router)
+    from .api.validaciones import router as validaciones_router   # E25: asistente de validaciones físicas A–G (lab)
+    app.include_router(validaciones_router)
     # Flujo administrativo (captura, consentimiento, ventanilla, plan, mesa de control): siempre fuera de
     # producción; en producción solo con MONITOREO_PRODUCCION_FLUJO_ADMIN=1 (desactivado por omisión).
     # Laboratorio, portal de prueba, emuladores y rutas de prueba: NUNCA en producción. Ver monitoreo/modulos.py.

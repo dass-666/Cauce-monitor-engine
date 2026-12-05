@@ -143,6 +143,7 @@ function jornadaNodos(n) {
   const nombre = (x) => x.name || x.id;
   return h("div", {},
     h("p", {}, h("span", { class: "badge " + (pub ? "b-ok" : "b-warn"), id: "jornada-nodos-publicador", "data-publicador": n.publisher }, pub ? "Información vigente" : "Información antigua: el publicador está " + n.publisher),
+      pub ? null : h("span", { id: "jornada-nodos-accion" }, " Para reanudarlo: panel de Cauce → «Detener todo» → «Iniciar (mediciones reales)». "),
       " ", h("span", { class: "muted" }, "Cada consulta la ejecuta el nodo indicado, no esta máquina. Monitor solo muestra; las consultas están pausadas salvo que alguien las active.")),
     table([{ t: "Nodo", f: (x) => h("b", { "data-nodo": x.id }, nombre(x)) },
       { t: "Disponibilidad", f: nodoEstado },

@@ -287,3 +287,11 @@ body.is-offline .view .kpi .value::after { content: " ·"; color: var(--bad); }
 .jornada-confirmar { margin: 10px 0; padding: 12px 14px; border: 1px solid var(--bad, #b42318); border-radius: 10px; background: var(--bad-soft); }
 .jornada-siguiente { display: flex; align-items: center; gap: 14px; justify-content: space-between; margin: 0 0 12px; padding: 12px 16px; border-radius: 10px; background: var(--accent-soft); }
 .jornada-siguiente p { margin: 0; }
+
+/* E25 · indicador de salud de Cauce en la barra superior (lleva a «Estado de Cauce») */
+.salud-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; font-size: 13px;
+  text-decoration: none; white-space: nowrap; border: 1px solid var(--border); color: var(--text); background: var(--panel-2); }
+.salud-chip.hidden { display: none; }
+.salud-chip.ok .dot { background: var(--ok); } .salud-chip.ok { background: var(--ok-soft); }
+.salud-chip.aviso .dot { background: var(--warn); } .salud-chip.aviso { background: var(--warn-soft); }
+.salud-chip.mal .dot { background: var(--bad); } .salud-chip.mal { background: var(--bad-soft); color: var(--bad); font-weight: 600; }
