@@ -89,102 +89,194 @@ def test_lectura_de_nodos_reutilizada_unos_segundos_y_fallos_no_guardados(monkey
     rc.reiniciar_para_pruebas()
 
 
+
+
 # ------------------------------------------------------------------ validaciones físicas: criterios con evidencia
-def _l(ts, eth=None, wifi=None, tel=None, internet="DISPONIBLE", origen="REAL", nodo=None, pub=True, perdidas=(), momento=None,
-       desde=None):
-    e = {k: v for k, v in (("ethernet", eth), ("wifi", wifi), ("telefono", tel)) if v}
-    x = {"ts": ts, "network_engine": "disponible", "internet": internet, "origen": origen, "enlaces": e,
-         "perdidas": list(perdidas), "continuidad": {}, "publicador_al_dia": pub,
-         "nodos": [{"id": "nodo-prueba", "disponibilidad": nodo, "desde": desde}] if nodo else []}
+D, S = "disponible", "sin_servicio"
+
+
+def _l(ts, eth=None, wifi=None, tel=None, internet="DISPONIBLE", origen="MEDIDO", ant=2.0, medida=5.0, usa=None,
+       usa_hace=3.0, conm=0, nodos=(), pub=True, perdidas=(), momento=None, eth_enlace=None):
+    e = {k: {"estado": v, "enlace": (eth_enlace if k == "ethernet" else None) or ("activo" if v == D else "sin enlace"),
+             "medida_hace_s": medida} for k, v in (("ethernet", eth), ("wifi", wifi), ("telefono", tel)) if v}
+    x = {"ts": ts, "procedencia": "directa", "network_engine": "disponible", "internet": internet, "origen": origen,
+         "ne_antiguedad_s": ant, "enlaces": e, "perdidas": list(perdidas),
+         "continuidad": {"activa": usa is not None, "usada": usa, "usada_hace_s": usa_hace, "conmutaciones": conm},
+         "publicador_al_dia": pub, "nodos": list(nodos)}
     if momento:
         x["momento"] = momento
     return x
 
 
-D, S = "disponible", "sin_servicio"
+def _n(estado, nid="nodo-ronaldo", fallos=0, rec=None, caido=None, ult=None, arr=None, antigua=False):
+    return {"id": nid, "disponibilidad": estado, "estado": estado, "info_antigua": antigua, "fallos_seguidos": fallos,
+            "recuperado_en": rec, "caido_desde": caido, "ultimo_fallo": ult, "agente_arranco": arr}
 
 
-def test_sin_nada_no_hay_veredicto_y_lo_simulado_no_demuestra_nada():
-    for pid in V.PRUEBAS:
-        assert V.evaluar(pid, {"lecturas": [], "evidencias": []})["estado"] == "SIN_EVIDENCIA"
-    r = {"lecturas": [_l(0, eth=D, wifi=S, tel=S, origen="SIMULADO"), _l(400, eth=D, wifi=S, tel=S, origen="SIMULADO")], "evidencias": []}
-    assert V.evaluar("A", r)["estado"] == "NO_CONCLUYENTE"
+def _r(lect=(), evs=(), nodo=None, **kw):
+    return {"lecturas": list(lect), "evidencias": list(evs), "nodo": nodo, "sid": None, "marcas": [], **kw}
 
 
-def test_a_necesita_dos_lecturas_separadas_y_sin_cortes():
-    t = time.time() - 1000
-    assert V.evaluar("A", {"lecturas": [_l(t, eth=D, wifi=S, tel=S)], "evidencias": []})["estado"] == "EN_CURSO"
-    assert V.evaluar("A", {"lecturas": [_l(t, eth=D, wifi=S, tel=S), _l(t + 60, eth=D, wifi=S, tel=S)], "evidencias": []})["estado"] == "EN_CURSO"
-    ok = {"lecturas": [_l(t, eth=D, wifi=S, tel=S), _l(t + 330, eth=D, wifi=S, tel=S)], "evidencias": []}
-    assert V.evaluar("A", ok)["estado"] == "PASA"
-    wifi_on = {"lecturas": [_l(t, eth=D, wifi=D, tel=S), _l(t + 330, eth=D, wifi=S, tel=S)], "evidencias": []}
-    assert V.evaluar("A", wifi_on)["estado"] == "FALLA"
-    from datetime import datetime, timezone
-    corte = datetime.fromtimestamp(t + 100, timezone.utc).isoformat().replace("+00:00", "Z")
-    con_corte = {"lecturas": [_l(t, eth=D, wifi=S, tel=S), _l(t + 330, eth=D, wifi=S, tel=S, perdidas=[{"ts": corte, "clase": "ethernet"}])], "evidencias": []}
-    assert V.evaluar("A", con_corte)["estado"] == "FALLA"
+def test_1_solo_mediciones_reales_y_recientes():
+    t = 1_000_000.0
+    for malo in ({"origen": None}, {"origen": "SIMULADO"}, {"ant": 400.0}, {"medida": 900.0}):
+        lect = [_l(t + i * 5, eth=D, wifi=S, tel=S, **malo) for i in range(70)]
+        assert V.evaluar("A", _r(lect))["estado"] == "NO_CONCLUYENTE", malo
+    assert V.no_real(_l(t, eth=D, origen="MEDIDO"), ("ethernet",)) is None
 
 
-def test_b_y_c():
-    assert V.evaluar("B", {"lecturas": [_l(1, eth=S, wifi=D, tel=D)], "evidencias": []})["estado"] == "PASA"
-    assert V.evaluar("B", {"lecturas": [_l(1, eth=D, wifi=D, tel=D)], "evidencias": []})["estado"] == "FALLA"
-    c = [_l(1, wifi=D, tel=D, momento="antes"), _l(2, wifi=S, tel=D, momento="durante"), _l(3, wifi=D, tel=D, momento="despues")]
-    assert V.evaluar("C", {"lecturas": c[:2], "evidencias": []})["estado"] == "EN_CURSO"
-    assert V.evaluar("C", {"lecturas": c, "evidencias": []})["estado"] == "PASA"
-    sin_corte = [c[0], _l(2, wifi=D, tel=D, momento="durante"), c[2]]
-    assert V.evaluar("C", {"lecturas": sin_corte, "evidencias": []})["estado"] == "FALLA"
-    sin_internet = [c[0], _l(2, wifi=S, tel=D, internet="NO_DISPONIBLE", momento="durante"), c[2]]
-    assert V.evaluar("C", {"lecturas": sin_internet, "evidencias": []})["estado"] == "FALLA"
+def test_2_a_exige_cobertura_continua_de_cinco_minutos():
+    t = 1_000_000.0
+    ok = [_l(t + i * 5, eth=D, wifi=S, tel=S) for i in range(62)]                  # 305 s, una lectura cada 5 s
+    assert V.evaluar("A", _r(ok))["estado"] == "PASA"
+    assert V.evaluar("A", _r(ok[:30]))["estado"] == "EN_CURSO"
+    # dos lecturas separadas 5 min sin nada en medio: sin eventos, pero sin cobertura no prueba nada
+    assert V.evaluar("A", _r([ok[0], ok[-1]]))["estado"] == "NO_CONCLUYENTE"
+    con_hueco = ok[:20] + ok[30:]
+    assert V.evaluar("A", _r(con_hueco))["estado"] == "NO_CONCLUYENTE"
 
 
-def test_d_solo_con_el_informe_del_servidor():
-    ev = lambda texto, j=None: {"ts": 1, "por": "admin", "texto": texto, **({"json": j} if j is not None else {})}  # noqa: E731
-    assert V.evaluar("D", {"lecturas": [], "evidencias": [ev("todo bien, confía")]})["estado"] == "NO_CONCLUYENTE"
-    assert V.evaluar("D", {"lecturas": [], "evidencias": [ev("BLOQUEADO: Windows pidió excepción y se canceló")]})["estado"] == "BLOQUEADO"
-    rep = {"sid": "s", "beats": 600, "gaps": [], "max_gap_s": 2.1, "page_reloads": 0, "source_ips": []}
-    assert V.evaluar("D", {"lecturas": [], "evidencias": [ev("{}", rep)]})["estado"] == "PASA"
-    assert V.evaluar("D", {"lecturas": [], "evidencias": [ev("{}", {**rep, "page_reloads": 1})]})["estado"] == "FALLA"
-    assert V.evaluar("D", {"lecturas": [], "evidencias": [ev("{}", rep), ev("{}", {"writes": {"k1": 1, "k2": 2}})]})["estado"] == "FALLA"
+def test_3_b_y_c_exigen_uso_efectivo_sin_ethernet():
+    t = 1_000_000.0
+    base = dict(eth=S, wifi=D, tel=D)
+    assert V.evaluar("B", _r([_l(t, usa="wifi", **base)]))["estado"] == "PASA"
+    assert V.evaluar("B", _r([_l(t, **base)]))["estado"] == "NO_CONCLUYENTE"          # adaptadores sí, uso sin demostrar
+    assert V.evaluar("B", _r([_l(t, usa="wifi", usa_hace=600, **base)]))["estado"] == "NO_CONCLUYENTE"
+    assert V.evaluar("B", _r([_l(t, usa="ethernet", **base)]))["estado"] == "FALLA"
+    assert V.evaluar("B", _r([_l(t, usa="wifi", eth=S, wifi=D, tel=D, eth_enlace="activo")]))["estado"] == "FALLA"
+    c = [_l(t, usa="wifi", conm=0, momento="antes", **base),
+         _l(t + 60, eth=S, wifi=S, tel=D, usa="tether", conm=1, momento="durante"),
+         _l(t + 120, usa="wifi", conm=1, momento="despues", **base)]
+    assert V.evaluar("C", _r(c))["estado"] == "PASA"
+    sin_uso = [c[0], _l(t + 60, eth=S, wifi=S, tel=D, usa="wifi", conm=1, momento="durante"), c[2]]
+    assert V.evaluar("C", _r(sin_uso))["estado"] == "FALLA"                             # el teléfono no se llegó a usar
+    sin_conm = [c[0], _l(t + 60, eth=S, wifi=S, tel=D, usa="tether", conm=0, momento="durante"), c[2]]
+    assert V.evaluar("C", _r(sin_conm))["estado"] == "FALLA"
 
 
-def test_e_y_f_exigen_publicador_al_dia_y_la_secuencia():
-    seq = lambda *e, pub=True: [_l(i * 5, nodo=x, pub=pub) for i, x in enumerate(e)]  # noqa: E731
-    assert V.evaluar("E", {"lecturas": seq(D, "degradado", "desconectado", "recuperando", "recuperado"), "evidencias": []})["estado"] == "PASA"
-    assert V.evaluar("E", {"lecturas": seq(D, "degradado", "desconectado"), "evidencias": []})["estado"] == "EN_CURSO"
-    assert V.evaluar("E", {"lecturas": seq(D, "desconectado", D, pub=False), "evidencias": []})["estado"] == "NO_CONCLUYENTE"
-    assert V.evaluar("F", {"lecturas": seq(D, "degradado", D), "evidencias": []})["estado"] == "PASA"
-    assert V.evaluar("F", {"lecturas": seq(D, "degradado", "desconectado", D), "evidencias": []})["estado"] == "FALLA"
-    assert V.evaluar("F", {"lecturas": seq(D, D, D), "evidencias": []})["estado"] == "EN_CURSO"
+def _informe(sid, beats=300, recargas=0):
+    return {"sid": sid, "beats": beats, "gaps": [{"from": 100.0, "to": 104.0, "seconds": 4.0, "beats_lost": 3}],
+            "max_gap_s": 4.0, "page_reloads": recargas, "source_ips": [{"ip": "100.64.0.1", "from": 0.0, "to": 300.0, "beats": beats}],
+            "last_beat_age_s": 20.0}
 
 
-def test_g_hora_de_inicio_de_sesion_y_lectura_posterior():
+def test_4_d_estructura_identidad_tiempo_y_duplicados():
+    t = 1_000_000.0
+    sid = {"sid": "e25d-abc", "ts": t}
+    c_durante = _l(t + 150, eth=S, wifi=S, tel=D, usa="tether", conm=1, momento="durante")
+    todo = {"C": {"lecturas": [c_durante]}}
+    ev = lambda ts, j: {"ts": ts, "por": "admin", "procedencia": "manual", "texto": "{}", "json": j}  # noqa: E731
+    rep = ev(t + 330, _informe("e25d-abc"))                    # sesión ≈ t+10 … t+310: cubre la lectura «durante»
+    stats = ev(t + 340, {"writes": {"k1": 1, "k2": 1}})
+    v = V.evaluar("D", _r(evs=[rep, stats], sid=sid), todo)
+    assert v["estado"] == "PASA" and v["procedencia"] == "manual"
+    assert V.evaluar("D", _r(evs=[rep], sid=sid), todo)["estado"] == "NO_CONCLUYENTE"            # sin /stats
+    assert V.evaluar("D", _r(evs=[rep, ev(t + 340, {"writes": {"k1": 2}})], sid=sid), todo)["estado"] == "FALLA"
+    assert V.evaluar("D", _r(evs=[ev(t + 330, _informe("otro")), stats], sid=sid), todo)["estado"] == "NO_CONCLUYENTE"
+    roto = {k: v for k, v in _informe("e25d-abc").items() if k != "source_ips"}
+    assert V.evaluar("D", _r(evs=[ev(t + 330, roto), stats], sid=sid), todo)["estado"] == "NO_CONCLUYENTE"
+    assert V.evaluar("D", _r(evs=[rep, stats], sid=sid), {"C": {"lecturas": []}})["estado"] == "NO_CONCLUYENTE"
+    assert V.evaluar("D", _r(evs=[rep, stats], sid=None), todo)["estado"] == "NO_CONCLUYENTE"   # sin sid de este intento
+
+
+def _seq(t, *nodos, pub=True):
+    return [_l(t + i * 5, nodos=[n, _n("disponible", nid="otro")], pub=pub) for i, n in enumerate(nodos)]
+
+
+def test_5_y_6_e_nodo_elegido_y_secuencia_completa():
+    t = 1_000_000.0
+    seq = _seq(t, _n(D), _n("degradado", fallos=1), _n("degradado", fallos=2), _n("desconectado", fallos=3, caido=t + 15),
+               _n("recuperando", caido=t + 15), _n("recuperado", rec=t + 25), _n(D, rec=t + 25))
+    assert V.evaluar("E", _r(seq))["estado"] == "SIN_EVIDENCIA"                       # sin nodo elegido
+    assert V.evaluar("E", _r(seq, nodo="nodo-ronaldo"))["estado"] == "PASA"
+    assert V.evaluar("E", _r(seq, nodo="otro"))["estado"] == "EN_CURSO"               # el otro nodo no se cayó
+    sin_deg = _seq(t, _n(D), _n("desconectado", fallos=3, caido=t), _n("recuperado", rec=t + 10), _n(D, rec=t + 10))
+    assert V.evaluar("E", _r(sin_deg, nodo="nodo-ronaldo"))["estado"] == "NO_CONCLUYENTE"
+    sin_conf = seq[:5]                                                                # «recuperando» no es confirmada
+    assert V.evaluar("E", _r(sin_conf, nodo="nodo-ronaldo"))["estado"] == "EN_CURSO"
+    assert V.evaluar("E", _r(_seq(t, *[s["nodos"][0] for s in seq], pub=False), nodo="nodo-ronaldo"))["estado"] == "NO_CONCLUYENTE"
+
+
+def test_7_f_correlaciona_el_fallo_con_el_cierre_marcado():
+    t = 1_000_000.0
+    nodos = [_n(D)] * 5 + [_n("degradado", fallos=1, ult=t + 30)] + [_n(D)] * 30
+    lect = _seq(t, *nodos)
+    marca = [{"ts": t + 22, "por": "admin"}]
+    v = V.evaluar("F", _r(lect, nodo="nodo-ronaldo", marcas=marca))
+    assert v["estado"] == "PASA" and v["procedencia"] == "manual"
+    assert V.evaluar("F", _r(lect, nodo="nodo-ronaldo"))["estado"] == "EN_CURSO"               # sin marcar el cierre
+    sin_obs = _seq(t, *([_n(D)] * 36))
+    assert V.evaluar("F", _r(sin_obs, nodo="nodo-ronaldo", marcas=marca))["estado"] == "NO_CONCLUYENTE"
+    tarde = [{"ts": t + 22 - 300, "por": "admin"}]                                              # fallo fuera de la ventana
+    lect_larga = _seq(t - 400, *([_n(D)] * 80 + nodos))
+    assert V.evaluar("F", _r(lect_larga, nodo="nodo-ronaldo", marcas=tarde))["estado"] == "NO_CONCLUYENTE"
+    desc = _seq(t, *([_n(D)] * 5 + [_n("desconectado")] + [_n(D)] * 30))
+    assert V.evaluar("F", _r(desc, nodo="nodo-ronaldo", marcas=marca))["estado"] == "FALLA"
+
+
+def test_8_g_usa_el_arranque_del_proceso_agente():
     hora = 1_000_000.0
     ev = [{"ts": hora + 10, "por": "admin", "texto": "x", "hora_ts": hora}]
-    assert V.evaluar("G", {"lecturas": [], "evidencias": ev})["estado"] == "EN_CURSO"
-    assert V.evaluar("G", {"lecturas": [_l(hora + 300, nodo=D, desde=hora + 40)], "evidencias": ev})["estado"] == "PASA"
-    assert V.evaluar("G", {"lecturas": [_l(hora + 300, nodo=D, desde=hora - 3600)], "evidencias": ev})["estado"] == "NO_CONCLUYENTE"
-    assert V.evaluar("G", {"lecturas": [_l(hora + 300, nodo="desconectado", desde=None)], "evidencias": ev})["estado"] == "FALLA"
+    lect = lambda arr: [_l(hora + 300, nodos=[_n(D, arr=arr), _n(D, nid="otro", arr=hora + 30)])]  # noqa: E731
+    assert V.evaluar("G", _r(lect(hora + 40), ev, nodo="nodo-ronaldo"))["estado"] == "PASA"
+    assert V.evaluar("G", _r(lect(hora - 3600), ev, nodo="nodo-ronaldo"))["estado"] == "NO_CONCLUYENTE"   # ya estaba abierto
+    assert V.evaluar("G", _r(lect(None), ev, nodo="nodo-ronaldo"))["estado"] == "NO_CONCLUYENTE"          # NE no lo informa
+    assert V.evaluar("G", _r(lect(hora + 40), ev))["estado"] == "SIN_EVIDENCIA"                           # sin nodo elegido
 
 
-# ------------------------------------------------------------------ API: solo administradores, sin aprobación manual
-def test_api_lista_lee_y_guarda_evidencias_sin_forma_de_aprobar_a_mano(lab, forms, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(rc, "nodos", lambda env=None: _nodos())
-    d = lab.c.get("/api/validaciones-fisicas", headers=lab.h).json()
-    assert [p["id"] for p in d["pruebas"]] == list("ABCDEFG")
-    assert {p["veredicto"]["estado"] for p in d["pruebas"]} == {"SIN_EVIDENCIA"}
-    r = lab.c.post("/api/validaciones-fisicas/A/lectura", headers=lab.h, json={})
-    assert r.status_code == 200, r.text
-    assert r.json()["lectura"]["network_engine"] == "no_configurado" and r.json()["veredicto"]["estado"] != "PASA"
-    assert lab.c.post("/api/validaciones-fisicas/C/lectura", headers=lab.h, json={"momento": "luego"}).status_code == 400
-    assert lab.c.post("/api/validaciones-fisicas/A/evidencia", headers=lab.h, json={"texto": "pasa"}).status_code == 400
-    assert lab.c.post("/api/validaciones-fisicas/G/evidencia", headers=lab.h, json={"texto": "ayer"}).status_code == 400
-    rep = '{"sid":"s","beats":10,"max_gap_s":1,"page_reloads":0}'
-    assert lab.c.post("/api/validaciones-fisicas/D/evidencia", headers=lab.h, json={"texto": rep}).json()["veredicto"]["estado"] == "PASA"
-    for ruta in ("/api/validaciones-fisicas/D/aprobar", "/api/validaciones-fisicas/D/veredicto"):
+def _nodos2():
+    return {"motor_responde": True, "configured": True, "publisher": "activo", "stale": False, "age_s": 1.0,
+            "nodes": [{"id": "a", "name": "A"}, {"id": "b", "name": "B"}]}
+
+
+def test_9_intentos_completos_y_almacen_protegido(lab, forms, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(rc, "nodos", lambda env=None: _nodos2())
+    base = "/api/validaciones-fisicas"
+    assert lab.c.post(f"{base}/E/lectura", headers=lab.h, json={}).status_code == 409           # sin nodo elegido
+    assert lab.c.post(f"{base}/E/nodo", headers=lab.h, json={"nodo": "zz"}).status_code == 400
+    assert lab.c.post(f"{base}/E/nodo", headers=lab.h, json={"nodo": "b"}).status_code == 200
+    for _ in range(3):
+        assert lab.c.post(f"{base}/E/lectura", headers=lab.h, json={}).status_code == 200
+    assert lab.c.post(f"{base}/E/nodo", headers=lab.h, json={"nodo": "a"}).status_code == 409   # no se mezclan nodos
+    r = lab.c.post(f"{base}/E/nuevo-intento", headers=lab.h).json()
+    import json as _json
+    guardado = _json.loads((V._dir() / "intentos" / r["archivo"]).read_text("utf-8"))
+    assert len(guardado["lecturas"]) == 3 and guardado["nodo"] == "b"                           # completo, sin recortes
+    for ruta in (f"{base}/D/aprobar", f"{base}/D/veredicto"):
         assert lab.c.post(ruta, headers=lab.h, json={"estado": "PASA"}).status_code in (404, 405)
     op = next(iter(lab.ops.values()))
-    assert lab.c.get("/api/validaciones-fisicas", headers=op).status_code == 403
-    assert lab.c.post("/api/validaciones-fisicas/D/nuevo-intento", headers=lab.h).json()["ok"]
-    d = lab.c.get("/api/validaciones-fisicas", headers=lab.h).json()
-    dd = next(p for p in d["pruebas"] if p["id"] == "D")
-    assert dd["veredicto"]["estado"] == "SIN_EVIDENCIA" and dd["intentos"] == 1      # apartado, no borrado
+    assert lab.c.get(base, headers=op).status_code == 403
+    # archivo dañado: se usa la copia anterior y el dañado se aparta; si no hay copia legible, no se escribe encima
+    V._archivo().write_text("{roto", "utf-8")
+    assert lab.c.get(base, headers=lab.h).status_code == 200
+    V._archivo().write_text("{roto", "utf-8")
+    V._archivo().with_suffix(".bak").write_text("{roto", "utf-8")
+    assert lab.c.post(f"{base}/E/lectura", headers=lab.h, json={}).status_code == 503
+    assert V._archivo().read_text("utf-8") == "{roto"
+    # un error al escribir se dice y no se pierde lo anterior
+    V._archivo().write_text('{"A": {"lecturas": []}}', "utf-8")
+    monkeypatch.setattr(V, "_escribir_atomico", lambda p, d: (_ for _ in ()).throw(PermissionError(13, "denegado")))
+    assert lab.c.post(f"{base}/A/lectura", headers=lab.h, json={}).status_code == 503
+    assert V._archivo().read_text("utf-8") == '{"A": {"lecturas": []}}'
+
+
+def test_10_sin_destino_confirmado_no_se_activa_el_planificador():
+    from monitoreo import destino_portal as dp
+    assert not dp.revisar({"MONITOREO_ENTORNO": "desarrollo"})["permitido"]
+    assert dp.revisar({"MONITOREO_PORTAL_URL": "http://127.0.0.1:18699"})["permitido"]
+    assert dp.revisar({"MONITOREO_PORTAL_TOKEN_CONTROL": "x"})["permitido"]           # portal propio (así arranca E14)
+    assert dp.revisar({"MONITOREO_ENTORNO": "produccion"})["permitido"]
+
+
+def test_10_instancia_sin_destino_arranca_sin_planificador(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from monitoreo.app import create_app
+    from monitoreo.config import settings
+    for k in ("MONITOREO_PORTAL_URL", "MONITOREO_PORTAL_TOKEN_CONTROL", "MONITOREO_PORTAL_IMPLICITO"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "admin_password", "clave-de-pruebas-e25-larga")
+    app = create_app(f"sqlite:///{(tmp_path / 'm.db').as_posix()}", start_engine=True, seed_demo=False)
+    with TestClient(app):
+        assert app.state.scheduler is None and app.state.supervisor is None
+        assert not app.state.destino_portal["permitido"]

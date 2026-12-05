@@ -163,10 +163,16 @@ def create_app(db_url: str | None = None, start_engine: bool | None = None, seed
             except Exception:  # noqa: BLE001 - Monitor arranca igual sin la lectura de red
                 log.exception("red: no se pudo iniciar la lectura de Network Engine")
                 app.state.red, app.state.red_razon = None, "error_al_iniciar"
-        if start:
+        # E25: el destino del portal se confirma ANTES de activar el planificador y los observadores (nunca contactar por
+        # accidente el portal de otra instancia, p. ej. el de E14, desde una instancia de desarrollo).
+        from . import destino_portal
+        app.state.destino_portal = destino_portal.revisar()
+        if not app.state.destino_portal["permitido"]:
+            log.warning("Planificador y observadores NO activados: %s", app.state.destino_portal["explicacion"])
+        if start and app.state.destino_portal["permitido"]:
             app.state.scheduler = Scheduler(db)
             app.state.scheduler.start()
-        if app.state.modulos["flujo_admin"]:   # v2.1: restaura los observadores de calendario configurados
+        if app.state.modulos["flujo_admin"] and app.state.destino_portal["permitido"]:   # v2.1: restaura los observadores
             from .planificador.observador import Supervisor
             app.state.supervisor = Supervisor(db)
             app.state.supervisor.start()
@@ -190,6 +196,7 @@ def create_app(db_url: str | None = None, start_engine: bool | None = None, seed
     app.state.db = db
     app.state.scheduler = None
     app.state.supervisor = None
+    app.state.destino_portal = None
     app.state.red = None
     app.state.red_razon = "no_configurado"
     app.state.entorno = review

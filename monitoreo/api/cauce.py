@@ -183,6 +183,10 @@ def resumen(request: Request, user: CurrentUser = Depends(current_user), db: Dat
          "recuperacion": _parte("recuperacion", _recuperacion, db), "nodos": _parte("nodos", _nodos)}
     r["atencion"] = _parte("atencion", _atencion, r) if not any("error" in (r[k] or {}) for k in
                                                                  ("red", "forms", "aislamiento", "expedientes")) else []
+    dp = getattr(request.app.state, "destino_portal", None) or {}
+    if dp and not dp.get("permitido"):          # E25: planificador sin activar por destino del portal sin confirmar
+        r["monitor"]["planificador_en_espera"] = dp.get("explicacion")
+        r.setdefault("atencion", []).append({"nivel": "aviso", "ir": None, "texto": dp.get("explicacion")})
     for k in ("red", "forms", "aislamiento", "expedientes"):
         if "error" in (r[k] or {}):
             r.setdefault("atencion", []).append({"nivel": "aviso", "ir": None,
