@@ -157,6 +157,13 @@ def abrir(db: Database, exp_id: int, user, now: datetime, ip: str = "") -> dict:
         if otra is not None and otra.estado != rs.PREPARADA:
             raise ErrorAsistida(409, f"Hay otro intento de reservación abierto ({otra.estado}): termínalo o cancélalo "
                                      "antes de agendar a mano", {"codigo": "OTRO_INTENTO", "reservacion": otra.id})
+        ev = (otra.evidencia or {}) if otra is not None and otra.contrato != CONTRATO else {}
+        if (ev.get("forms") or {}).get("resultado") == "LISTA_PARA_CONFIRMACION" or ev.get("folio_declarado"):
+            # Forms ya dejó el formulario listo (o hay un folio declarado): sustituirla por una cita asistida
+            # convertiría un folio sin comprobar en una cita CONFIRMADA. Ese caso va por «Declarar folio».
+            raise ErrorAsistida(409, "Esta operación la preparó Forms: registra el folio con «Registrar folio» o, si el "
+                                     "portal no tiene vía de verificación, con «Declarar folio» (queda pendiente de "
+                                     "verificación).", {"codigo": "OPERACION_DE_FORMS", "reservacion": otra.id})
         live = s.scalar(select(Assignment).where(Assignment.request_id == e.request_id,
                                                  Assignment.status.in_(["ACTIVA", "EN_PROCESO"]))) if e.request_id else None
         aid, astatus, op_id = (live.id, live.status, e.operator_id) if live else (None, None, e.operator_id)

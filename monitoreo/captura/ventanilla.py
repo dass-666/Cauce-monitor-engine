@@ -38,6 +38,7 @@ SIN_DISPONIBILIDAD, ERROR, CANCELADA = "SIN_DISPONIBILIDAD", "ERROR", "CANCELADA
 ESTADOS = (PENDIENTE, EN_PROCESO, CONFIRMADA, SIN_DISPONIBILIDAD, ERROR, CANCELADA)
 SIN_CITA = (SIN_DISPONIBILIDAD, ERROR, CANCELADA)
 VERIFICACION = "VERIFICACION"
+FOLIO_DECLARADO = "FOLIO_DECLARADO"       # atención cerrada con un folio declarado pendiente de verificación
 CLAVE_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 NOMBRES = {PENDIENTE: "Pendiente", EN_PROCESO: "En proceso", CONFIRMADA: "Cita confirmada",
            SIN_DISPONIBILIDAD: "Sin disponibilidad", ERROR: "Error", CANCELADA: "Cancelada"}
@@ -61,6 +62,9 @@ def abierta(a: Atencion) -> bool:
 def _paso(a: Atencion, exp: Expediente | None, res: Reservacion | None) -> dict:
     """Siguiente paso recomendado, en palabras de ventanilla."""
     if not abierta(a):
+        if a.estado == PENDIENTE and a.resultado == FOLIO_DECLARADO:
+            return {"clave": "folio_declarado", "texto": "Folio declarado PENDIENTE DE VERIFICACIÓN: no es una cita "
+                    "confirmada. No repitas la operación por otro medio."}
         if a.estado == PENDIENTE and a.resultado == VERIFICACION:
             return {"clave": "verificacion", "texto": "El motor está comprobando la confirmación con el portal. "
                     "No vuelvas a confirmar."}
@@ -82,6 +86,10 @@ def _paso(a: Atencion, exp: Expediente | None, res: Reservacion | None) -> dict:
     if res.contrato == "oficial_asistido":        # piloto asistido: la persona agenda en el portal oficial
         return {"clave": "asistida", "texto": "Revisa los datos con la persona, agenda en el portal oficial y "
                 "registra aquí el folio."}
+    if rs.declaracion_pendiente(res):
+        dec = (res.evidencia or {}).get("folio_declarado") or {}
+        return {"clave": "folio_declarado", "texto": f"Folio {dec.get('folio')} declarado, PENDIENTE DE VERIFICACIÓN: "
+                "no es una cita confirmada. No repitas la operación por otro medio."}
     if res.estado == rs.PREPARADA:
         return {"clave": "enviar", "texto": "Teclea los campos manuales, marca «He revisado» y envía."}
     if res.estado == rs.DATOS_ENVIADOS:
@@ -365,6 +373,8 @@ def _devolver_a_la_cola(db: Database, user, exp_id: int, now: datetime, motivo: 
     with db.session() as s:
         viva = s.scalar(select(Reservacion).where(Reservacion.viva_expediente_id == exp_id))
         viva_id, viva_estado = (viva.id, viva.estado) if viva else (None, None)
+        if rs.declaracion_pendiente(viva):
+            return False          # folio declarado sin verificar: puede haber cita; no se descarta ni vuelve a la cola
     if viva_id and viva_estado in (rs.PREPARADA, rs.DATOS_ENVIADOS, rs.RETENIDA, rs.FECHA_ELEGIDA):
         rs.cancelar(db, viva_id, user, now)      # descarta el intento; un apartado del portal vence solo
     from . import consentimiento as cs
@@ -399,10 +409,15 @@ def cerrar(db: Database, user, aid: int, now: datetime, resultado: str | None = 
         res = _reservacion(s, a)
         res_id, res_estado, folio = (res.id, res.estado, res.folio) if res else (None, None, None)
         conexion_portal = res.conexion if res else None     # v2.0: por qué red salió la sesión con el portal
+        declarado = rs.declaracion_pendiente(res)
     if res_estado == rs.CONFIRMADA:
         final, codigo = CONFIRMADA, "CITA_CONFIRMADA"
     elif res_estado in (rs.CONFIRMANDO, rs.EN_VERIFICACION):
         final, codigo = PENDIENTE, VERIFICACION
+    elif declarado:
+        # folio declarado sin verificar: NO es cita confirmada, pero tampoco «sin cita» (la persona puede tenerla).
+        # La atención queda PENDIENTE y el expediente no vuelve a la cola; la resuelve resolver_pendientes.
+        final, codigo = PENDIENTE, FOLIO_DECLARADO
     else:
         if resultado not in SIN_CITA:
             raise ErrorVentanilla(422, "No hay cita confirmada: indica el resultado (SIN_DISPONIBILIDAD, ERROR "
@@ -466,6 +481,8 @@ def al_plan(db: Database, user, aid: int, now: datetime, fechas_desde: str | Non
         res = _reservacion(s, a)
         if res is not None and res.estado in rs.VIVAS and res.estado != rs.PREPARADA:
             raise ErrorVentanilla(409, "Hay una operación con el portal en curso: termínala o ciérrala antes")
+        if rs.declaracion_pendiente(res):
+            raise ErrorVentanilla(409, rs.FOLIO_DECLARADO_PENDIENTE, {"codigo": "FOLIO_DECLARADO_PENDIENTE"})
         if res is not None and res.estado == rs.CONFIRMADA:
             raise ErrorVentanilla(409, "La persona ya tiene cita confirmada")
         if cs.exigido() and cs.vigente(s, e, now) is None:
@@ -511,11 +528,11 @@ def resolver_pendientes(db: Database, now: datetime) -> dict:
     out = {"confirmadas": 0, "fallidas": 0}
     with db.session() as s:
         pend = [(a.id, a.reservacion_id, a.expediente_id) for a in s.scalars(select(Atencion).where(
-            Atencion.estado == PENDIENTE, Atencion.resultado == VERIFICACION))]
+            Atencion.estado == PENDIENTE, Atencion.resultado.in_([VERIFICACION, FOLIO_DECLARADO])))]
     for aid, rid, eid in pend:
         with db.session() as s:
             r = s.get(Reservacion, rid) if rid else None
-            if r is None or r.estado in (rs.CONFIRMANDO, rs.EN_VERIFICACION):
+            if r is None or r.estado in (rs.CONFIRMANDO, rs.EN_VERIFICACION) or rs.declaracion_pendiente(r):
                 continue
             a = s.get(Atencion, aid)
             if r.estado == rs.CONFIRMADA:

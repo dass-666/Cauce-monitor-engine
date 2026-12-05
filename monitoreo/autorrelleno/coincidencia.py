@@ -47,7 +47,7 @@ from ..captura.asistida import normalizar_folio
 from ..captura.formularios import contrato as ct
 from ..db import Database
 from ..engine import assignment as asg
-from ..models import Assignment, Expediente, ObservacionEvento, ObservadorConfig, PlanElemento, Reservacion
+from ..models import Assignment, CapturaManual, Expediente, ObservacionEvento, ObservadorConfig, PlanElemento, Reservacion
 from ..planificador import operacion as op
 from ..planificador import plan as pl
 
@@ -162,7 +162,9 @@ def vista(s, exp_id: int, operator_id: int | None) -> dict | None:
                 "lista_para_confirmacion": False, "confirmada": True, "forms": (res.evidencia or {}).get("forms")}
     res = s.get(Reservacion, coin["reservacion_id"])
     f = (res.evidencia or {}).get("forms") or None
-    return {**coin, "estado_plan": pl.PREPARADO, "estado_reservacion": res.estado, "folio": None,
+    from . import folio_declarado as fd
+    dec = fd.de_reservacion(s, res.id, exp_id)
+    return {**coin, "folio_declarado": fd.vista(dec) if dec is not None else None, "estado_plan": pl.PREPARADO, "estado_reservacion": res.estado, "folio": None,
             "lista_para_confirmacion": bool(f and f.get("resultado") == LISTA), "confirmada": False, "forms": f,
             "interrumpida": bool(f and f.get("resultado") == INTERRUMPIDO),
             "verificable": ADAPTADOR_POR_CONTRATO.get(res.contrato) is not None and not (f or {}).get("externo")}
@@ -287,9 +289,13 @@ def verificar_folio(db: Database, user, res_id: int, folio: str, folio_confirmac
                              "operación: vuelve a autorrellenar o usa el flujo de siempre.")
         # un formulario externo no se comprueba con el adaptador del laboratorio (sería preguntar a otro proveedor)
         nombre_ad = None if forms.get("externo") else ADAPTADOR_POR_CONTRATO.get(res.contrato)
+        dec = (res.evidencia or {}).get("folio_declarado") or {}
+        if dec.get("estado") == "PENDIENTE_DE_VERIFICACION" and dec.get("folio") != f1:
+            raise ErrorFolio(409, "FOLIO_DECLARADO_DISTINTO", f"Esta operación tiene declarado el folio {dec.get('folio')}, "
+                             "pendiente de verificación: no se registra otro folio sobre ella.")
         if nombre_ad is None:
             raise ErrorFolio(409, "SIN_VERIFICACION_AUTORIZADA", "Este portal no tiene una vía autorizada para comprobar "
-                             "folios: registra la cita con la confirmación asistida (quedará como declarada por ti).")
+                             "folios: usa «Declarar folio» (quedará PENDIENTE DE VERIFICACIÓN, no como cita confirmada).")
         exp = s.get(Expediente, res.expediente_id)
         if cs.vigente(s, exp, now) is None:
             m = cs.motivo_bloqueo(s, exp, now)
@@ -347,8 +353,18 @@ def _confirmar(db: Database, res_id: int, folio: str, fecha: str, sucursal: str,
             "folio_tecleado_por": user.username, "verificada_en": now.isoformat() + "Z"}
     try:
         with db.session() as s:
-            res = s.get(Reservacion, res_id)
+            res = s.scalar(select(Reservacion).where(Reservacion.id == res_id).with_for_update())
             evid["forms"] = (res.evidencia or {}).get("forms")
+            # Folio declarado antes (portal sin vía en su momento): si es ESTE folio, queda VERIFICADA en la misma
+            # transacción que la confirmación; si es otro (p. ej. una discrepancia anterior) se conserva como historial.
+            dec = (res.evidencia or {}).get("folio_declarado")
+            mismo = bool(dec) and dec.get("folio") == folio
+            if dec and dec.get("estado") == "PENDIENTE_DE_VERIFICACION" and not mismo:
+                raise ErrorFolio(409, "FOLIO_DECLARADO_DISTINTO", f"Esta operación tiene declarado el folio "
+                                 f"{dec.get('folio')}, pendiente de verificación: no se confirma con otro folio.")
+            if dec:
+                evid["folio_declarado"] = {**dec, "estado": "VERIFICADA", "verificado_en": evid["verificada_en"]} \
+                    if mismo else dec
             t = Reservacion.__table__
             if s.execute(update(t).where(t.c.id == res_id, t.c.estado == rs.PREPARADA).values(
                     estado=rs.CONFIRMADA, folio=folio, evidencia=evid, fecha=fecha, sucursal=sucursal, error=None,
@@ -360,6 +376,14 @@ def _confirmar(db: Database, res_id: int, folio: str, fecha: str, sucursal: str,
             exp = s.get(Expediente, res.expediente_id)
             ex.evento(s, exp.id, "RESERVACION_CONFIRMADA", actor, now, assignment_id=res.assignment_id,
                       reservacion_id=res.id, folio=folio, evidencia="folio_verificado_api")
+            if mismo and dec.get("captura_id"):
+                c = s.get(CapturaManual, dec["captura_id"])
+                if c is not None and c.estado != "VERIFICADA":
+                    c.estado, c.verificada_en = "VERIFICADA", now
+                    c.detalle = {**(c.detalle or {}), "estado_operacion": "VERIFICADA", "verificacion": {
+                        "ultimo_intento": now.isoformat() + "Z", "resultado": "OK", "adaptador": nombre_ad}}
+                    ex.evento(s, exp.id, "FOLIO_DECLARADO_VERIFICADA", actor, now, reservacion_id=res.id, folio=folio,
+                              resultado="OK", estado="VERIFICADA", es_cita=True)
             ex.confirmar(s, exp, actor, now, folio)
             aid, out = res.assignment_id, rs.vista(res)
     except IntegrityError:

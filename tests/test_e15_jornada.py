@@ -24,7 +24,13 @@ def _cfg(lab):
 
 
 def test_e15_jornada_pausa_observacion_y_preparacion_y_reanuda_solo_lo_suyo(lab, forms, monkeypatch):
-    monkeypatch.setattr(lab.c.app.state, "supervisor", None, raising=False)   # sin navegadores en la prueba
+    # Sin navegadores en la prueba. El Supervisor que arrancó el lifespan se PARA antes de quitarlo: si solo se
+    # sustituye por None, el cierre del lifespan ya no lo ve (el monkeypatch se deshace después) y su hilo sigue
+    # vivo el resto de la sesión sobre la misma base; con PostgreSQL compartida se queda arrendamientos de otras
+    # pruebas (p. ej. test_reinicio_ordenado_sigue_restaurando_lo_activo[postgres]).
+    if getattr(lab.c.app.state, "supervisor", None) is not None:
+        lab.c.app.state.supervisor.stop()
+    monkeypatch.setattr(lab.c.app.state, "supervisor", None, raising=False)
     _obs(lab, "SUC-1|ALTA")                                                   # observando
     _obs(lab, "SUC-2|ALTA", activo=False, estado="DETENIDO", motivo="detenido por admin")   # la detuvo una persona
     _obs(lab, "SUC-3|ALTA", activo=False, estado="DETENIDO_POR_FALLOS", motivo="reinicios")

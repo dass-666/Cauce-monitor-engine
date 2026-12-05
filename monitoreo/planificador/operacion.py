@@ -101,6 +101,8 @@ def devolver(db, elemento_id: int, user, now: datetime, motivo: str = "sin dispo
             raise ErrorOperacion(409, f"El elemento está {el.estado}")
         if el.estado == pl.PREPARADO and not user.is_admin and el.operador_id != user.operator_id:
             raise ErrorOperacion(403, "Esta operación la tiene otro operador")
+        if el.reservacion_id and rs.declaracion_pendiente(s.get(Reservacion, el.reservacion_id)):
+            raise ErrorOperacion(409, rs.FOLIO_DECLARADO_PENDIENTE, {"codigo": "FOLIO_DECLARADO_PENDIENTE"})
         exp_id, estado = el.expediente_id, el.estado
     if estado == pl.PREPARADO and vt._devolver_a_la_cola(db, user, exp_id, now, motivo[:80]):
         with db.session() as s:            # ya volvió al plan (solicitud EN_PLAN, elemento EN_ESPERA)

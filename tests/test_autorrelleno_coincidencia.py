@@ -282,7 +282,7 @@ def test_sin_coincidencia_el_autorrelleno_sigue_como_antes(lab):
     assert fin["estado"] == "PREPARADO" and fin["coincidencia"] is None and fin["resultado_operacion"] == ""
 
 
-def test_folio_sin_adaptador_de_verificacion_va_a_confirmacion_asistida(lab):
+def test_folio_sin_adaptador_de_verificacion_no_confirma_y_remite_a_declarar(lab):
     h = lab.ops["op1"]
     k = preparar_coincidencia(lab, h)
     assert pulsar(lab, k["aid"], h).status_code == 202
@@ -291,6 +291,10 @@ def test_folio_sin_adaptador_de_verificacion_va_a_confirmacion_asistida(lab):
         s.get(Reservacion, k["rid"]).contrato = "portal_sin_api"
     r = folio(lab, h, k["rid"], "DIA-20991231-99999Z")
     assert r.status_code == 409 and r.json()["detail"]["codigo"] == "SIN_VERIFICACION_AUTORIZADA", r.text
+    # remite a «Declarar folio» (pendiente de verificación), ya no a la confirmación asistida (que confirmaría)
+    assert "Declarar folio" in r.json()["detail"]["mensaje"] and "asistida" not in r.json()["detail"]["mensaje"]
+    with lab.db.session() as s:
+        assert s.get(Reservacion, k["rid"]).estado == "PREPARADA"
 
 
 # ================================================================ el día y el formulario tienen que ser del MISMO sitio

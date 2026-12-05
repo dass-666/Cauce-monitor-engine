@@ -37,7 +37,7 @@ SIN_OPERACION = (rs.PREPARADA, rs.DATOS_ENVIADOS, rs.FECHA_ELEGIDA)
 
 def _descartar_viva(s, exp_id: int, now: datetime, codigo: str, mensaje: str) -> None:
     r = s.scalar(select(Reservacion).where(Reservacion.viva_expediente_id == exp_id))
-    if r is not None and r.estado in SIN_OPERACION:
+    if r is not None and r.estado in SIN_OPERACION and not rs.declaracion_pendiente(r):
         r.estado, r.viva_expediente_id, r.updated_at = rs.CANCELADA, None, now
         r.error_codigo, r.error = codigo, mensaje
 

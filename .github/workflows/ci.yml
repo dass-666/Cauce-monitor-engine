@@ -82,6 +82,11 @@ jobs:
         run: |
           npm install --no-save --no-audit --no-fund "playwright@${PLAYWRIGHT_VERSION}"
           npx playwright install --with-deps chromium
+      - name: Ventanilla · mensajes del folio declarado en el navegador
+        if: matrix.python == '3.13'
+        env:
+          MONITOREO_EXIGIR_NAVEGADOR: "1"
+        run: python -m pytest -q -rs tests/test_folio_declarado_ui.py
       - name: Arranque real del servidor (desarrollo y producción)
         run: |
           E2E=""; [ "${{ matrix.python }}" = "3.13" ] && E2E="--e2e"
