@@ -120,10 +120,14 @@ const NODO_ESTADO = { online: ["b-ok", "Disponible"], offline: ["b-bad", "Sin re
 // Con un Network Engine anterior (sin «availability») se usa el estado bruto de NODO_ESTADO, como antes.
 const NODO_DISP = { disponible: ["b-ok", "Disponible"], degradado: ["b-warn", "Conectividad degradada"], desconectado: ["b-bad", "Desconectado"],
   recuperando: ["b-warn", "Responde de nuevo (sin confirmar)"], recuperado: ["b-ok", "Recuperado"], rechazado: ["b-bad", "Responde pero rechaza"],
-  sin_confirmar: ["b-warn", "Sin respuesta (sin confirmar)"], sin_actualizar: ["b-warn", "Información antigua"], desconocido: ["", "Desconocido"] };
+  sin_confirmar: ["b-warn", "Sin respuesta (sin confirmar)"], sin_actualizar: ["b-warn", "Información antigua"], desconocido: ["", "Desconocido"],
+  revocado: ["b-bad", "Revocado"], pausado: ["", "Pausado por el operador"] };
 const NODO_ADAPT = { fresh: ["b-ok", "actual"], stale: ["b-warn", "antigua"], expired: ["b-bad", "caducada: no se usa"], pending: ["", "sin medir aún"],
   disabled: ["", "sin detección"], no_informado: ["", "no informada"] };
 function nodoEstado(x) {
+  // E27: el estado administrativo (revocado/pausado por el operador) manda sobre la disponibilidad medida
+  if (x.status === "revocado" || x.status === "pausado") { const v = NODO_DISP[x.status];
+    return h("span", { class: "badge " + v[0], "data-disponibilidad": x.status }, v[1]); }
   const a = x.availability;
   const v = a ? (NODO_DISP[a.display] || ["", a.display]) : (NODO_ESTADO[x.state] || ["", x.state]);
   const extra = a && a.classified && a.consecutive_failures ? ` · ${a.consecutive_failures} fallo(s) seguido(s)` : "";
@@ -136,6 +140,29 @@ function nodoAdaptadores(x) {
 }
 const NODO_EVENTO = { fallo_puntual: ["b-warn", "Fallo puntual"], desconexion: ["b-bad", "Desconexión"], recuperado: ["b-ok", "Recuperación"], restriccion: ["b-warn", "Restricción del servicio"], consultas: ["b-info", "Consultas"],
   registrado: ["b-info", "Registro"], retirado: ["", "Retirado"], cambio: ["", "Cambio"] };
+// E27 · domicilio de cada nodo y sus conexiones físicas (sin IP: Monitor recibe la vista de lectura)
+const ENLACE = { disponible: ["b-ok", "ok"], degradado: ["b-warn", "degradada"], recuperando: ["b-warn", "recuperándose"], sin_internet: ["b-bad", "sin internet"],
+  sin_enlace: ["b-bad", "sin adaptador"], restringido: ["b-warn", "servicio restringido"], desconocido: ["", "sin medir"], caducada: ["b-warn", "medición caducada"] };
+function nodoConexiones(x) {
+  const L = x.links; if (!L || !L.reported) return h("span", { class: "muted", "data-conexiones": "no_informado" }, "no informadas");
+  return h("span", { "data-conexiones": L.links.length }, ...L.links.map((l) => { const v = ENLACE[l.state] || ["", l.state];
+    return h("span", { class: "badge " + v[0], "data-enlace": l.id, title: `${l.role} · proveedor declarado ${l.provider}` },
+      `${l.name}${l.active ? " (en uso)" : ""}: ${v[1]}${l.latency_ms != null ? " · " + Math.round(l.latency_ms) + " ms" : ""}`); }));
+}
+function nodoDomicilio(n, x) {
+  const loc = (n.locations || []).find((l) => (l.nodes || []).includes(x.id));
+  return loc ? h("span", { "data-domicilio": loc.id }, loc.name || loc.id) : h("span", { class: "muted" }, "—");
+}
+function jornadaFlota(n) {
+  const f = n.fleet; if (!f) return null;
+  const out = [];
+  if (f.paused_all) out.push(h("p", { "data-pausa-general": "1" }, h("span", { class: "badge b-warn" }, "Pausa general de consultas"), " decidida en Network Engine → Conexiones."));
+  (f.blocked_services || []).forEach((s) => out.push(h("p", { "data-servicio-restringido": s }, h("span", { class: "badge b-warn" }, "Servicio restringido"),
+    ` ${s}: no se consulta desde NINGÚN nodo ni conexión hasta que pase la pausa o una persona lo levante.`)));
+  if (f.uncertain_operations) out.push(h("p", { "data-inciertas": f.uncertain_operations }, h("span", { class: "badge b-bad" }, `${f.uncertain_operations} consulta(s) con resultado incierto`),
+    " No se reenvían: se revisan en Network Engine → Conexiones."));
+  return out.length ? h("div", {}, ...out) : null;
+}
 function jornadaNodos(n) {
   if (!n || !n.motor_responde) return h("p", { class: "muted", id: "jornada-nodos-sin" }, "Network Engine no informa ahora mismo de los nodos remotos: no se da por buena ninguna consulta.");
   if (!n.configured || !(n.nodes || []).length) return h("p", { class: "muted", id: "jornada-nodos-sin" }, "No hay nodos remotos registrados (Network Engine → Conexiones → Nodos remotos). Las consultas permanecen pausadas.");
@@ -145,8 +172,11 @@ function jornadaNodos(n) {
     h("p", {}, h("span", { class: "badge " + (pub ? "b-ok" : "b-warn"), id: "jornada-nodos-publicador", "data-publicador": n.publisher }, pub ? "Información vigente" : "Información antigua: el publicador está " + n.publisher),
       pub ? null : h("span", { id: "jornada-nodos-accion" }, " Para reanudarlo: panel de Cauce → «Detener todo» → «Iniciar (mediciones reales)». "),
       " ", h("span", { class: "muted" }, "Cada consulta la ejecuta el nodo indicado, no esta máquina. Monitor solo muestra; las consultas están pausadas salvo que alguien las active.")),
+    jornadaFlota(n),
     table([{ t: "Nodo", f: (x) => h("b", { "data-nodo": x.id }, nombre(x)) },
+      { t: "Domicilio", f: (x) => nodoDomicilio(n, x) },
       { t: "Disponibilidad", f: nodoEstado },
+      { t: "Conexiones", f: nodoConexiones },
       { t: "Medición de adaptadores", f: nodoAdaptadores },
       { t: "Latencia", f: (x) => x.rtt_ms != null ? `${x.rtt_ms} ms` : "—" },
       { t: "Consultas", f: (x) => x.queries.active ? h("span", { class: "badge b-ok", "data-consultas": "activas" }, `Activas · cada ${x.queries.interval_s} s`)

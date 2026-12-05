@@ -96,12 +96,13 @@ D, S = "disponible", "sin_servicio"
 
 
 def _l(ts, eth=None, wifi=None, tel=None, internet="DISPONIBLE", origen="MEDIDO", ant=2.0, medida=5.0, usa=None,
-       usa_hace=3.0, conm=0, nodos=(), pub=True, perdidas=(), momento=None, eth_enlace=None):
+       usa_hace=3.0, conm=0, nodos=(), pub=True, perdidas=(), momento=None, eth_enlace=None, salida=None, salidas=None):
     e = {k: {"estado": v, "enlace": (eth_enlace if k == "ethernet" else None) or ("activo" if v == D else "sin enlace"),
              "medida_hace_s": medida} for k, v in (("ethernet", eth), ("wifi", wifi), ("telefono", tel)) if v}
     x = {"ts": ts, "procedencia": "directa", "network_engine": "disponible", "internet": internet, "origen": origen,
          "ne_antiguedad_s": ant, "enlaces": e, "perdidas": list(perdidas),
-         "continuidad": {"activa": usa is not None, "usada": usa, "usada_hace_s": usa_hace, "conmutaciones": conm},
+         "continuidad": {"activa": usa is not None, "usada": usa, "usada_hace_s": usa_hace, "conmutaciones": conm,
+                         "salida": salida, "salidas_publicas": salidas},
          "publicador_al_dia": pub, "nodos": list(nodos)}
     if momento:
         x["momento"] = momento
@@ -139,15 +140,23 @@ def test_2_a_exige_cobertura_continua_de_cinco_minutos():
 def test_3_b_y_c_exigen_uso_efectivo_sin_ethernet():
     t = 1_000_000.0
     base = dict(eth=S, wifi=D, tel=D)
-    assert V.evaluar("B", _r([_l(t, usa="wifi", **base)]))["estado"] == "PASA"
+    assert V.evaluar("B", _r([_l(t, usa="wifi", salida="publica", **base)]))["estado"] == "PASA"
+    # E27: con el servicio en 127.0.0.1 (E26) el uso se ve pero la salida pública no: NO concluyente, nunca PASA
+    assert V.evaluar("B", _r([_l(t, usa="wifi", salida="privada", **base)]))["estado"] == "NO_CONCLUYENTE"
+    assert V.evaluar("B", _r([_l(t, usa="wifi", **base)]))["estado"] == "NO_CONCLUYENTE"          # NE anterior
     assert V.evaluar("B", _r([_l(t, **base)]))["estado"] == "NO_CONCLUYENTE"          # adaptadores sí, uso sin demostrar
     assert V.evaluar("B", _r([_l(t, usa="wifi", usa_hace=600, **base)]))["estado"] == "NO_CONCLUYENTE"
     assert V.evaluar("B", _r([_l(t, usa="ethernet", **base)]))["estado"] == "FALLA"
     assert V.evaluar("B", _r([_l(t, usa="wifi", eth=S, wifi=D, tel=D, eth_enlace="activo")]))["estado"] == "FALLA"
-    c = [_l(t, usa="wifi", conm=0, momento="antes", **base),
-         _l(t + 60, eth=S, wifi=S, tel=D, usa="tether", conm=1, momento="durante"),
-         _l(t + 120, usa="wifi", conm=1, momento="despues", **base)]
+    c = [_l(t, usa="wifi", conm=0, momento="antes", salida="publica", **base),
+         _l(t + 60, eth=S, wifi=S, tel=D, usa="tether", conm=1, momento="durante", salida="publica"),
+         _l(t + 120, usa="wifi", conm=1, momento="despues", salida="publica", salidas="distintas", **base)]
     assert V.evaluar("C", _r(c))["estado"] == "PASA"
+    # E27: conmutación en el equipo sin servidor externo -> NO concluyente; misma IP pública -> FALLA
+    sin_ext = [dict(x, continuidad=dict(x["continuidad"], salida="privada", salidas_publicas="sin_evidencia")) for x in c]
+    assert V.evaluar("C", _r(sin_ext))["estado"] == "NO_CONCLUYENTE"
+    igual = c[:2] + [dict(c[2], continuidad=dict(c[2]["continuidad"], salidas_publicas="alguna_igual"))]
+    assert V.evaluar("C", _r(igual))["estado"] == "FALLA"
     sin_uso = [c[0], _l(t + 60, eth=S, wifi=S, tel=D, usa="wifi", conm=1, momento="durante"), c[2]]
     assert V.evaluar("C", _r(sin_uso))["estado"] == "FALLA"                             # el teléfono no se llegó a usar
     sin_conm = [c[0], _l(t + 60, eth=S, wifi=S, tel=D, usa="tether", conm=0, momento="durante"), c[2]]

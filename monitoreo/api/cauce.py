@@ -104,8 +104,16 @@ def _nodos() -> dict:
     nodos = [{"id": n.get("id"), "nombre": n.get("name") or n.get("id"),
               "disponibilidad": ((n.get("availability") or {}).get("display") or n.get("state")),
               "consultas_activas": bool((n.get("queries") or {}).get("active"))} for n in v.get("nodes") or []]
+    f = v.get("fleet") or {}
+    enlaces = [ln for n in v.get("nodes") or [] for ln in ((n.get("links") or {}).get("links") or [])]
     return {"configurado": bool(v.get("configured")), "publicador": v.get("publisher"), "antiguo": bool(v.get("stale")),
-            "antiguedad_s": v.get("age_s"), "nodos": nodos}
+            "antiguedad_s": v.get("age_s"), "nodos": nodos,
+            # E27 (con un Network Engine anterior quedan vacíos)
+            "domicilios": len([x for x in v.get("locations") or [] if x.get("id") != "sin_ubicacion"]),
+            "conexiones": len(enlaces),
+            "conexiones_caidas": len([x for x in enlaces if x.get("state") in ("sin_internet", "sin_enlace")]),
+            "servicios_restringidos": list(f.get("blocked_services") or []),
+            "inciertas": int(f.get("uncertain_operations") or 0), "pausa_general": bool(f.get("paused_all"))}
 
 
 def _parte(nombre: str, fn, *a) -> dict:
@@ -166,6 +174,15 @@ def _atencion(r: dict) -> list[dict]:
                 if n.get("disponibilidad") in NODO_MAL:
                     add("aviso", f"El nodo «{n['nombre']}» {NODO_MAL[n['disponibilidad']]}: sus consultas no se "
                         "ejecutan hasta que vuelva.", "jornada")
+        # E27: estas alertas valen aunque el publicador esté parado (son hechos registrados, no mediciones)
+        if nod.get("inciertas"):
+            add("grave", f"{nod['inciertas']} consulta(s) de nodos con resultado incierto: no se reenviaron. "
+                "Revíselas en Network Engine → Conexiones antes de repetir nada.", "jornada")
+        for s in nod.get("servicios_restringidos") or []:
+            add("aviso", f"El servicio «{s}» respondió con una restricción (403/429/CAPTCHA): está en pausa para TODOS "
+                "los nodos y conexiones; no se intenta por otra conexión.", "jornada")
+        if nod.get("pausa_general"):
+            add("info", "Las consultas de todos los nodos están en pausa general (decisión del administrador).", "jornada")
     if exp.get("en_revision"):
         add("info", f"{exp['en_revision']} expediente(s) en revisión.", "expedientes")
     return out
