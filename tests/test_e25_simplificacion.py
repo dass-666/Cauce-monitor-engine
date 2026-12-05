@@ -260,23 +260,28 @@ def test_9_intentos_completos_y_almacen_protegido(lab, forms, monkeypatch):  # n
     assert V._archivo().read_text("utf-8") == '{"A": {"lecturas": []}}'
 
 
-def test_10_sin_destino_confirmado_no_se_activa_el_planificador():
+def test_10_destino_implicito_ocupado_por_otro_portal_no_activa_el_planificador():
     from monitoreo import destino_portal as dp
-    assert not dp.revisar({"MONITOREO_ENTORNO": "desarrollo"})["permitido"]
-    assert dp.revisar({"MONITOREO_PORTAL_URL": "http://127.0.0.1:18699"})["permitido"]
-    assert dp.revisar({"MONITOREO_PORTAL_TOKEN_CONTROL": "x"})["permitido"]           # portal propio (así arranca E14)
-    assert dp.revisar({"MONITOREO_ENTORNO": "produccion"})["permitido"]
+    ocupado, libre = (lambda: True), (lambda: False)
+    assert not dp.revisar({"MONITOREO_ENTORNO": "desarrollo"}, ocupado)["permitido"]     # p. ej. el portal de E14
+    assert dp.revisar({"MONITOREO_ENTORNO": "desarrollo"}, libre)["permitido"]           # desarrollo y CI, como siempre
+    assert dp.revisar({"MONITOREO_PORTAL_URL": "http://127.0.0.1:18699"}, ocupado)["permitido"]
+    assert dp.revisar({"MONITOREO_PORTAL_TOKEN_CONTROL": "x"}, ocupado)["permitido"]   # portal propio (así arranca E14)
+    assert dp.revisar({"MONITOREO_ENTORNO": "produccion"}, ocupado)["permitido"]
 
 
-def test_10_instancia_sin_destino_arranca_sin_planificador(tmp_path, monkeypatch):
+def test_10_instancia_con_el_portal_de_otra_arranca_sin_planificador(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
+    from monitoreo import destino_portal as dp
     from monitoreo.app import create_app
     from monitoreo.config import settings
     for k in ("MONITOREO_PORTAL_URL", "MONITOREO_PORTAL_TOKEN_CONTROL", "MONITOREO_PORTAL_IMPLICITO"):
         monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(dp, "_ocupado", lambda *a, **k: True)
+    monkeypatch.setattr(dp.revisar, "__defaults__", (None, lambda: True))
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     monkeypatch.setattr(settings, "admin_password", "clave-de-pruebas-e25-larga")
     app = create_app(f"sqlite:///{(tmp_path / 'm.db').as_posix()}", start_engine=True, seed_demo=False)
     with TestClient(app):
         assert app.state.scheduler is None and app.state.supervisor is None
-        assert not app.state.destino_portal["permitido"]
+        assert app.state.destino_portal["motivo"] == "portal_de_otra_instancia"
