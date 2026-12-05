@@ -66,11 +66,14 @@ PRUEBAS: dict[str, dict] = {
           "modo": "registro", "registro_s": 360},
     "B": {"titulo": "MSI con Wi‑Fi y teléfono por USB", "quien": "Diego, delante de la MSI",
           "pasos": ["Desconecte el cable de red. Wi‑Fi encendido y teléfono por USB con el anclaje activo.",
-                    "En Network Engine («Conexiones → Continuidad») active las consultas seguras con Wi‑Fi como principal.",
+                    "En Network Engine («Conexiones → Continuidad») active las consultas seguras con Wi‑Fi como principal y "
+                    "con el servicio de salud PROPIO externo como objetivo (https://…/v1/salud; no 127.0.0.1: desde ahí no se "
+                    "ve la salida). La credencial va aparte, nunca en la dirección.",
                     "Cuando «Red» muestre los dos enlaces, pulse «Tomar lectura»."],
           "criterio": "Una lectura real y reciente con Wi‑Fi y teléfono disponibles, Ethernet sin enlace y sin servicio, "
                       "internet disponible y la última consulta segura hecha EFECTIVAMENTE por la conexión principal "
-                      "(Wi‑Fi o teléfono, nunca Ethernet). Que un adaptador esté disponible no prueba que se use.",
+                      "(Wi‑Fi o teléfono, nunca Ethernet) y respondida por el servicio de salud propio externo (salida pública "
+                      "vista). Que un adaptador esté disponible no prueba que se use. No exige IP públicas distintas.",
           "modo": "lecturas"},
     "C": {"titulo": "Conmutación y vuelta al enlace principal", "quien": "Diego, delante de la MSI",
           "pasos": ["Con la situación de B (consultas seguras activas): lectura «antes».",
@@ -78,7 +81,9 @@ PRUEBAS: dict[str, dict] = {
                     "Encienda el Wi‑Fi. Cuando vuelva, lectura «después»."],
           "criterio": "En orden y con lecturas reales y recientes: antes, consultas por Wi‑Fi; durante, Wi‑Fi sin servicio y "
                       "consultas EFECTIVAMENTE por el teléfono (con una conmutación registrada); después, Wi‑Fi de nuevo y "
-                      "consultas otra vez por Wi‑Fi. Ethernet sin enlace en las tres e internet disponible.",
+                      "consultas otra vez por Wi‑Fi. Ethernet sin enlace en las tres, internet disponible y las tres consultas "
+                      "respondidas por el servicio de salud propio externo. La continuidad NO exige IP públicas distintas: la "
+                      "independencia de proveedor se informa APARTE (salidas distintas / misma salida / sin evidencia).",
           "modo": "momentos", "momentos": ["antes", "durante", "despues"]},
     "D": {"titulo": "Continuidad del túnel hasta el servidor propio", "quien": "Diego + Ronaldo (servidor de validación)",
           "pasos": ["Pulse «Generar sesión»: aparece un identificador de sesión (sid) solo para este intento.",
@@ -275,7 +280,13 @@ def tomar_lectura(request: Request) -> dict:
             "ne_antiguedad_s": _num(red.get("antiguedad_s")), "enlaces": enlaces, "perdidas": perdidas[:30],
             "continuidad": {"activa": bool(cont.get("activa")), "seleccionada": (cont.get("seleccionada") or {}).get("kind"),
                             "usada": usada.get("kind"), "usada_hace_s": _num(usada.get("age_s")),
-                            "conmutaciones": cont.get("conmutaciones")},
+                            "conmutaciones": cont.get("conmutaciones"),
+                            # E27: lo que vio el servidor propio (pública/privada/no_informada) y si las conexiones
+                            # usadas salen con IP públicas distintas (Network Engine E27; antes: None)
+                            "salida": usada.get("salida_observada"),
+                            "salidas_publicas": (cont.get("salidas_publicas") or {}).get("veredicto"),
+                            # E27.1: disponibilidad / continuidad / independencia por separado (NE E27.1; antes: None)
+                            "evidencias": cont.get("evidencias") if isinstance(cont.get("evidencias"), dict) else None},
             "publicador_al_dia": bool(nv.get("motor_responde")) and nv.get("publisher") == "activo" and not nv.get("stale"),
             "nodos": [_nodo_lectura(n) for n in nv.get("nodes") or []]}
 
@@ -326,6 +337,21 @@ def _usa(x: dict) -> str | None:
     if not c.get("activa") or hace is None or hace > CONTINUIDAD_MAX_S:
         return None
     return CLASE_CONTINUIDAD.get(str(c.get("usada") or ""))
+
+
+SALIDA_TXT = {"privada": "el servidor de las consultas está en esta máquina o en la red local (127.0.0.1): no demuestra "
+                         "la salida a internet por esa conexión",
+              "no_informada": "el servidor de las consultas no informa la IP que ve",
+              None: "Network Engine no informa qué IP vio el servidor (versión anterior a E27)"}
+
+
+def _salida(x: dict) -> str | None:
+    """E27: motivo por el que la última consulta NO demuestra la salida pública (None = sí la demuestra)."""
+    s = (x.get("continuidad") or {}).get("salida")
+    if s == "publica":
+        return None
+    return "salida pública sin demostrar: " + SALIDA_TXT.get(s, str(s)) + ". Use el servicio de salud propio fuera de la " \
+           "MSI (docs E27)"
 
 
 def _ethernet_fuera(x: dict) -> bool:
@@ -419,11 +445,16 @@ def _ev_b(lect: list[dict]) -> dict:
                        "(«Conexiones → Continuidad») para demostrar qué conexión se USA")
         elif usa not in ("wifi", "telefono"):
             mot.append(f"la última consulta salió por {usa}, no por Wi‑Fi ni por el teléfono")
+        sal = _salida(x) if usa else None
+        if sal:
+            mot.append(sal)
         if not mot:
             return _v("PASA", f"Lectura de las {_fecha(x['ts'])}: Wi‑Fi y teléfono disponibles, Ethernet sin enlace, y las "
-                      f"consultas salen efectivamente por {usa}.")
+                      f"consultas salen efectivamente por {usa} (socket verificado por Network Engine) y llegan a internet "
+                      "(servicio de salud propio externo). No exige IP públicas distintas.")
     x = reales[-1]
-    return _v("NO_CONCLUYENTE" if any("consulta segura" in m for m in mot) else "FALLA",
+    duros = [m for m in mot if "consulta segura" not in m and "salida pública sin demostrar" not in m]
+    return _v("FALLA" if duros else "NO_CONCLUYENTE",
               f"Última lectura real ({_fecha(x['ts'])}): " + "; ".join(mot) + ".")
 
 
@@ -467,10 +498,33 @@ def _ev_c(lect: list[dict]) -> dict:
         mot.append("durante: Network Engine no registró ninguna conmutación nueva")
     if _enl(z, "wifi").get("estado") != "disponible" or uz != "wifi":
         mot.append(f"después: Wi‑Fi {_enl(z, 'wifi').get('estado')}, consultas por {uz}")
+    ind = _independencia(z)
     if mot:
-        return _v("FALLA", *mot)
-    return _v("PASA", "Consultas por Wi‑Fi → teléfono (conmutación registrada) → Wi‑Fi, con internet y sin Ethernet en las "
-              "tres lecturas.")
+        return {**_v("FALLA", *mot), "independencia": ind}
+    # E27: sin servicio propio EXTERNO no se demuestra que las consultas llegaran a internet por cada conexión.
+    # E27.1: NO se exige que las IP públicas sean distintas: eso es la independencia de proveedor, que va aparte.
+    falta = [f"{n}: {m}" for n, x in (("antes", a), ("durante", d), ("después", z)) for m in [_salida(x)] if m]
+    if falta:
+        return {**_v("NO_CONCLUYENTE", "Conmutación y vuelta demostradas en el equipo (socket), pero no que las consultas "
+                     "llegaran a internet por cada conexión.", *falta), "independencia": ind}
+    return {**_v("PASA", "Continuidad efectiva: consultas autorizadas por Wi‑Fi → teléfono (conmutación registrada) → Wi‑Fi, "
+                 "con internet y sin Ethernet en las tres lecturas, y respondidas por el servicio de salud propio externo.",
+                 "Independencia de proveedor (aparte, no cuenta para C): " + ind["texto"]), "independencia": ind}
+
+
+INDEPENDENCIA_TXT = {
+    "distintas": ("SALIDAS_DISTINTAS", "el servicio propio vio IP públicas distintas por cada conexión: indicio de "
+                  "proveedores distintos (el proveedor sigue siendo declarado)"),
+    "alguna_igual": ("MISMA_SALIDA", "el servicio propio vio la MISMA IP pública por dos conexiones: comparten salida (p. ej. "
+                     "el teléfono usa el mismo Wi‑Fi); la continuidad puede ser real, pero no hay independencia de proveedor"),
+}
+
+
+def _independencia(x: dict) -> dict:
+    """E27.1 · Tercera pregunta, SEPARADA de la disponibilidad y de la continuidad."""
+    sp = (x.get("continuidad") or {}).get("salidas_publicas")
+    est, txt = INDEPENDENCIA_TXT.get(sp, ("SIN_EVIDENCIA", "sin evidencia de salidas públicas de dos conexiones"))
+    return {"estado": est, "texto": txt}
 
 
 _INFORME = {"sid": str, "beats": int, "gaps": list, "max_gap_s": (int, float), "page_reloads": int, "source_ips": list}

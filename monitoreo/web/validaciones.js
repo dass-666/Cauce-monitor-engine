@@ -113,6 +113,7 @@ function valTarjeta(p, nodos) {
     h("ol", {}, p.pasos.map((s) => h("li", {}, s))),
     h("p", {}, h("b", {}, "Pasa si: "), p.criterio),
     h("p", { class: "aviso-origen" + (v.estado === "PASA" ? "" : " sim") }, h("b", {}, "Resultado: "), (v.motivos || []).join(" ")),
+    v.independencia ? h("p", { class: "muted", "data-independencia": v.independencia.estado }, h("b", {}, "Independencia de proveedor (aparte, no cuenta para el resultado): "), v.independencia.texto) : null,
     p.sid ? h("p", {}, h("b", {}, "Sesión de este intento: "), h("code", {}, p.sid.sid), " → abra ", h("code", {}, `/session?sid=${p.sid.sid}`), " en el servidor de validación.") : null,
     marca ? h("p", { class: "muted" }, `Cierre marcado a mano: ${new Date(marca.ts * 1000).toLocaleTimeString()} · ${marca.por}`) : null,
     acciones.length ? h("div", { class: "row-actions" }, ...acciones) : null,
