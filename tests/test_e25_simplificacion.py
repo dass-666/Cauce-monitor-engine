@@ -151,12 +151,21 @@ def test_3_b_y_c_exigen_uso_efectivo_sin_ethernet():
     c = [_l(t, usa="wifi", conm=0, momento="antes", salida="publica", **base),
          _l(t + 60, eth=S, wifi=S, tel=D, usa="tether", conm=1, momento="durante", salida="publica"),
          _l(t + 120, usa="wifi", conm=1, momento="despues", salida="publica", salidas="distintas", **base)]
-    assert V.evaluar("C", _r(c))["estado"] == "PASA"
-    # E27: conmutación en el equipo sin servidor externo -> NO concluyente; misma IP pública -> FALLA
+    ok = V.evaluar("C", _r(c))
+    assert ok["estado"] == "PASA" and ok["independencia"]["estado"] == "SALIDAS_DISTINTAS"
+    # E27: conmutación en el equipo sin servicio externo -> NO concluyente (127.0.0.1 no demuestra salida a internet)
     sin_ext = [dict(x, continuidad=dict(x["continuidad"], salida="privada", salidas_publicas="sin_evidencia")) for x in c]
     assert V.evaluar("C", _r(sin_ext))["estado"] == "NO_CONCLUYENTE"
+    sin_ext_una = [c[0], dict(c[1], continuidad=dict(c[1]["continuidad"], salida="privada")), c[2]]
+    assert V.evaluar("C", _r(sin_ext_una))["estado"] == "NO_CONCLUYENTE"     # basta una lectura sin servicio externo
+    # E27.1: la continuidad NO depende de IP públicas distintas; la independencia de proveedor va APARTE
     igual = c[:2] + [dict(c[2], continuidad=dict(c[2]["continuidad"], salidas_publicas="alguna_igual"))]
-    assert V.evaluar("C", _r(igual))["estado"] == "FALLA"
+    vi = V.evaluar("C", _r(igual))
+    assert vi["estado"] == "PASA" and vi["independencia"]["estado"] == "MISMA_SALIDA", vi
+    sin_ev = c[:2] + [dict(c[2], continuidad=dict(c[2]["continuidad"], salidas_publicas="sin_evidencia"))]
+    vs = V.evaluar("C", _r(sin_ev))
+    assert vs["estado"] == "PASA" and vs["independencia"]["estado"] == "SIN_EVIDENCIA", vs
+    assert any("no cuenta para C" in m for m in vs["motivos"])
     sin_uso = [c[0], _l(t + 60, eth=S, wifi=S, tel=D, usa="wifi", conm=1, momento="durante"), c[2]]
     assert V.evaluar("C", _r(sin_uso))["estado"] == "FALLA"                             # el teléfono no se llegó a usar
     sin_conm = [c[0], _l(t + 60, eth=S, wifi=S, tel=D, usa="tether", conm=0, momento="durante"), c[2]]
