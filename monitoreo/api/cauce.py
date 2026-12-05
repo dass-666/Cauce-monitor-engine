@@ -92,6 +92,22 @@ def _recuperacion(db: Database) -> dict:
         return {"bloqueado": True, "motivos": ["ERROR_VERIFICACION"], "error": type(e).__name__}
 
 
+NODO_MAL = {"desconectado": "no responde", "rechazado": "responde pero rechaza la credencial o la consulta"}
+
+
+def _nodos() -> dict:
+    """E25: los nodos remotos en el mismo resumen que los motores (sin IP ni credenciales): publicador y disponibilidad."""
+    from ..red_lectura import continuidad as rc
+    v = rc.nodos()
+    if not v.get("motor_responde"):
+        return {"configurado": False, "motivo": v.get("motivo")}
+    nodos = [{"id": n.get("id"), "nombre": n.get("name") or n.get("id"),
+              "disponibilidad": ((n.get("availability") or {}).get("display") or n.get("state")),
+              "consultas_activas": bool((n.get("queries") or {}).get("active"))} for n in v.get("nodes") or []]
+    return {"configurado": bool(v.get("configured")), "publicador": v.get("publisher"), "antiguo": bool(v.get("stale")),
+            "antiguedad_s": v.get("age_s"), "nodos": nodos}
+
+
 def _parte(nombre: str, fn, *a) -> dict:
     try:
         return fn(*a)
@@ -138,6 +154,18 @@ def _atencion(r: dict) -> list[dict]:
                 + str(forms.get("motivo") or "sin detalle") + " Ciérrelo y ábralo de nuevo.", "cauce")
         elif not ais.get("exigido") or ais.get("estado") != "DETENIDO":
             add("aviso", "Forms no está disponible: " + str(forms.get("motivo") or "sin detalle"), "cauce")
+    nod = r.get("nodos") or {}
+    if nod.get("configurado") and nod.get("nodos"):
+        if nod.get("antiguo") or nod.get("publicador") != "activo":
+            mins = int((nod.get("antiguedad_s") or 0) // 60)
+            add("grave", f"Los nodos remotos no se actualizan (publicador {nod.get('publicador') or 'desconocido'}"
+                + (f", hace {mins} min" if mins else "") + "): lo que se ve de ellos es antiguo. Para reanudarlo: en el "
+                "panel de Cauce, «Detener todo» y después «Iniciar (mediciones reales)».", "jornada")
+        else:
+            for n in nod["nodos"]:
+                if n.get("disponibilidad") in NODO_MAL:
+                    add("aviso", f"El nodo «{n['nombre']}» {NODO_MAL[n['disponibilidad']]}: sus consultas no se "
+                        "ejecutan hasta que vuelva.", "jornada")
     if exp.get("en_revision"):
         add("info", f"{exp['en_revision']} expediente(s) en revisión.", "expedientes")
     return out
@@ -152,9 +180,13 @@ def resumen(request: Request, user: CurrentUser = Depends(current_user), db: Dat
          "monitor": {"estado": "en_marcha", "version": VERSION, "planificador": bool(sch)},
          "red": _parte("red", _red, request), "forms": _parte("forms", _forms),
          "aislamiento": _parte("aislamiento", _aislamiento), "expedientes": _parte("expedientes", _expedientes, db, user),
-         "recuperacion": _parte("recuperacion", _recuperacion, db)}
+         "recuperacion": _parte("recuperacion", _recuperacion, db), "nodos": _parte("nodos", _nodos)}
     r["atencion"] = _parte("atencion", _atencion, r) if not any("error" in (r[k] or {}) for k in
                                                                  ("red", "forms", "aislamiento", "expedientes")) else []
+    dp = getattr(request.app.state, "destino_portal", None) or {}
+    if dp and not dp.get("permitido"):          # E25: planificador sin activar por destino del portal sin confirmar
+        r["monitor"]["planificador_en_espera"] = dp.get("explicacion")
+        r.setdefault("atencion", []).append({"nivel": "aviso", "ir": None, "texto": dp.get("explicacion")})
     for k in ("red", "forms", "aislamiento", "expedientes"):
         if "error" in (r[k] or {}):
             r.setdefault("atencion", []).append({"nivel": "aviso", "ir": None,

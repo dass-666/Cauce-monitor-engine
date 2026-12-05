@@ -22,6 +22,18 @@ function cauceAtencion(lista) {
     a.ir && VIEWS[a.ir] && vistaVisible(VIEWS[a.ir]) && a.ir !== "cauce" ? h("span", {}, " ", h("a", { href: "#" + a.ir }, "Abrir " + VIEWS[a.ir].t)) : null)));
 }
 
+// E25: los nodos remotos junto a los tres motores (antes solo se veían bajando por la Jornada)
+function cauceNodosKpi(n) {
+  if (!n || n.error || !n.configurado || !(n.nodos || []).length) {
+    return kpi("Nodos remotos", h("span", { "data-cauce-nodos": "ninguno" }, "—"), "sin nodos registrados");
+  }
+  const vigente = n.publicador === "activo" && !n.antiguo;
+  const disp = n.nodos.filter((x) => ["disponible", "recuperado"].includes(x.disponibilidad)).length;
+  const estado = !vigente ? ["b-warn", "Información antigua"] : disp === n.nodos.length ? ["b-ok", "Disponibles"] : ["b-bad", `${n.nodos.length - disp} sin servicio`];
+  return kpi("Nodos remotos", h("span", { "data-cauce-nodos": vigente ? "vigente" : "antiguo" }, h("span", { class: "badge " + estado[0] }, estado[1])),
+    h("span", {}, `${disp}/${n.nodos.length} disponibles · consultas ${n.nodos.some((x) => x.consultas_activas) ? "activas" : "pausadas"} · `, h("a", { href: "#jornada" }, "ver en Jornada")));
+}
+
 function cauceFirma(f) {
   if (!f || !f.configurada) return h("p", { class: "muted" }, "No hay un resultado de aislamiento firmado configurado en este Monitor.");
   if (!f.valida) return h("p", { id: "cauce-firma" }, h("span", { class: "badge b-bad" }, "Firma no válida"), " " + (f.fallos || []).join(", ") +
@@ -140,7 +152,8 @@ async function viewCauce() {
       kpi("Forms", h("span", { "data-cauce-forms": forms.disponible ? "disponible" : "no" }, h("span", { class: "badge " + (forms.disponible ? "b-ok" : "b-warn") }, forms.disponible ? "Disponible" : "No disponible")),
         forms.disponible ? `modalidad ${forms.modalidad || "—"} · ${forms.aprobados} perfil(es) aprobado(s)` : (forms.motivo || "")),
       kpi("Expedientes pendientes", h("span", { "data-cauce-activos": exp.activos }, num(exp.activos)),
-        exp.por_estado ? Object.entries(exp.por_estado).map(([k, v]) => `${v} ${k}`).join(" · ") : "")),
+        exp.por_estado ? Object.entries(exp.por_estado).map(([k, v]) => `${v} ${k}`).join(" · ") : ""),
+      cauceNodosKpi(d.nodos)),
     h("div", { class: "section" }, card("Conexiones", cauceConexiones(redDet))),
     h("div", { class: "section" }, card("Expedientes en Forms",
       h("p", {}, "Varios expedientes seguidos desde una sola pantalla: ", h("a", { href: "#cola", id: "cauce-ir-cola" }, h("b", {}, "Cola de Forms")), "."),

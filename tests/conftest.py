@@ -12,6 +12,9 @@ os.environ.setdefault("MONITOREO_SECRET_KEY", "clave-de-pruebas")
 os.environ.setdefault("MONITOREO_DETECTAR_ANIDADAS", "1")  # una sesión anidada falla al instante
 # v2.2: las pruebas anteriores a la 2.2 crean expedientes sin consentimiento; las de la 2.2 lo activan
 os.environ.setdefault("MONITOREO_EXIGIR_CONSENTIMIENTO", "0")
+# E25: las pruebas levantan su propio portal en la dirección por defecto; la comprobación del destino del portal se prueba
+# aparte (test_e25_simplificacion quita esta variable).
+os.environ.setdefault("MONITOREO_PORTAL_IMPLICITO", "1")
 
 from monitoreo.config import settings  # noqa: E402
 from monitoreo.db import Database  # noqa: E402

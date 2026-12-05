@@ -217,6 +217,7 @@ const VIEWS = {
   tramites: { t: "Trámites a mano", f: () => viewTramitesManuales(), lab: true },   // v2.0 · P2: captura manual (ventanilla.js)
   jornada: { t: "Jornada", f: () => viewJornada(), lab: true },       // E15: el día de trabajo en una pantalla (jornada.js)
   cauce: { t: "Estado de Cauce", f: () => viewCauce(), lab: true },   // E14: los tres motores en una pantalla (cauce.js)
+  validaciones: { t: "Validaciones físicas", f: () => viewValidaciones(), admin: true, lab: true },   // E25: asistente A–G (validaciones.js)
   cola: { t: "Cola de Forms", f: () => viewCola(), lab: true },       // E15: varios expedientes desde una pantalla (cola.js)
   red: { t: "Red", f: () => viewRed() },   // estado de red según Network Engine, solo lectura (red.js); también en producción
   conexiones: { t: "Conexiones", f: () => viewConexiones(), admin: true, lab: true },   // v2.0: gestor de conexiones (ventanilla.js)
@@ -235,7 +236,7 @@ const NAV_PRINCIPAL = ["jornada", "cauce", "cola", "panel", "importar", "expedie
 const NAV_GRUPOS = [
   ["operacion", "Operación", ["captura", "solicitudes", "alertas", "supervision", "tramites", "fuentes-web"]],
   ["sistema", "Sistema", ["inicio", "monitor", "salud", "red", "conexiones", "config"]],
-  ["laboratorio", "Laboratorio", ["laboratorio-calendario", "laboratorio"]],
+  ["laboratorio", "Laboratorio", ["validaciones", "laboratorio-calendario", "laboratorio"]],
 ];
 function navEnlace(k) {
   const a = h("a", { href: "#" + k, class: S.view === k ? "active" : null, "aria-current": S.view === k ? "page" : null }, VIEWS[k].t);
@@ -287,8 +288,25 @@ function marcarRecuperacion(bloqueado) {
   if (!$("nav").querySelector("details[open]")) renderNav();
 }
 async function revisarRecuperacion() {
+  revisarSalud();
   if (!isAdmin()) return;
   try { marcarRecuperacion((await api("/api/recuperacion")).bloqueado); } catch (_) { /* sin cambio */ }
+}
+// E25: indicador de salud en la barra superior, visible en todas las secciones (laboratorio). Resume lo mismo que
+// «Estado de Cauce → Qué necesita atención» y lleva allí con un clic. Se actualiza con la señal del menú (~20 s).
+async function revisarSalud() {
+  const chip = $("salud-cauce");
+  if (!chip || !labOn()) return;
+  let d;
+  try { d = await api("/api/cauce/resumen"); } catch (_) { return; }
+  if (!d || !d.laboratorio) return;
+  const at = d.atencion || [];
+  const graves = at.filter((a) => a.nivel === "grave").length, avisos = at.filter((a) => a.nivel === "aviso").length;
+  const [cls, txt] = graves ? ["mal", `Atender: ${graves}`] : avisos ? ["aviso", `${avisos} aviso(s)`] : ["ok", "Todo en orden"];
+  chip.className = "salud-chip " + cls;
+  chip.dataset.graves = graves; chip.dataset.avisos = avisos;
+  chip.replaceChildren(h("span", { class: "dot" }), " Cauce · " + txt);
+  chip.title = at.length ? at.map((a) => "• " + a.texto).join("\n") : "Motores, nodos y operaciones sin nada pendiente";
 }
 window.addEventListener("hashchange", () => { go(location.hash.slice(1)); });
 function go(v) {
@@ -299,6 +317,12 @@ function go(v) {
 let rendering = false;
 // Si el usuario empezó a rellenar un formulario, no se repinta la vista hasta que lo envíe o cambie de sección.
 $("view").addEventListener("input", (e) => { if (e.target.closest("form")) S.dirty = true; });
+const claveDetalle = (d) => d.id || ((d.querySelector("summary") || {}).textContent || "").replace(/[\d\s·]+/g, " ").trim().slice(0, 80);
+function detallesAbiertos(raiz) {
+  const out = {};
+  raiz.querySelectorAll("details").forEach((d) => { const k = claveDetalle(d); if (k) out[k] = d.open; });
+  return out;
+}
 // refresh(): repintado periódico (respeta formularios a medio rellenar).
 // refresh(true): repintado inmediato pedido por el usuario (filtros, botones, cambio de sección).
 async function refresh(force, scrollTop) {
@@ -309,10 +333,22 @@ async function refresh(force, scrollTop) {
   if (!force && S.dirty) return;
   if (!force && VIEWS[S.view].noAuto) return;    // v2.0: la ventanilla solo se repinta cuando el operador actúa
   if (!force && a && $("view").contains(a) && ["INPUT", "SELECT", "TEXTAREA"].includes(a.tagName)) return;
+  // E25: el repintado automático no borra lo que el operador tiene seleccionado (p. ej. un folio que va a copiar)
+  const sel = window.getSelection && window.getSelection();
+  if (!force && sel && !sel.isCollapsed && sel.anchorNode && $("view").contains(sel.anchorNode)) return;
   rendering = true;
   try {
+    const vista = S.view;
     const node = await VIEWS[S.view].f();
+    // E25: en la misma vista se conservan las secciones plegables tal como las dejó el operador (antes se volvían a
+    // abrir o cerrar en el siguiente repintado, cada 4 s). La clave es el texto del título de cada sección.
+    const plegado = S.vistaPintada === vista ? detallesAbiertos($("view")) : null;
     $("view").replaceChildren(node);
+    S.vistaPintada = vista;
+    if (plegado) $("view").querySelectorAll("details").forEach((d) => {
+      const k = claveDetalle(d);
+      if (k in plegado) d.open = plegado[k];
+    });
     if (scrollTop) window.scrollTo(0, 0);
   } catch (e) {
     // v1.7: sin conexión se CONSERVA lo que había en pantalla (con el aviso de «sin conexión» arriba);
