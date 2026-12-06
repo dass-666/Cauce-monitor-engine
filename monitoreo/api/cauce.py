@@ -8,6 +8,7 @@ cuál y el resto se muestra.
 """
 from __future__ import annotations
 
+import os
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Request
@@ -21,6 +22,35 @@ from .deps import CurrentUser, current_user, get_db
 router = APIRouter(prefix="/api/cauce")
 
 POR_REVISAR_FORMS = ("incierta", "interrumpida", "revisada", "en_curso")
+
+
+def umbral_antigua_s() -> float:
+    """E30 · T8: a partir de cuántas horas una operación con resultado incierto se avisa como ANTIGUA (24 h por defecto;
+    MONITOREO_INCIERTA_ANTIGUA_H). Solo cambia el aviso: nada se resuelve, desbloquea ni reenvía por antigüedad."""
+    try:
+        h = float(os.environ.get("MONITOREO_INCIERTA_ANTIGUA_H") or 24)
+    except ValueError:
+        h = 24.0
+    return max(1.0, h) * 3600
+
+
+def _edad_s(cuando, ahora: datetime) -> float | None:
+    """Segundos desde ``cuando`` (texto ISO de Forms o datetime de la base, sin zona = UTC). None si no se sabe."""
+    if cuando is None:
+        return None
+    try:
+        t = cuando if isinstance(cuando, datetime) else datetime.fromisoformat(str(cuando).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    return max(0.0, (ahora - t).total_seconds())
+
+
+def _antiguas(edades: list, umbral: float) -> dict:
+    viejas = [e for e in edades if e is not None and e > umbral]
+    return {"antiguas": len(viejas), "mas_antigua_h": round(max(viejas) / 3600, 1) if viejas else None,
+            "sin_fecha": sum(1 for e in edades if e is None)}
 
 
 def _red(request: Request) -> dict:
@@ -55,6 +85,10 @@ def _forms() -> dict:
             pend = [o for o in ops if o.get("estado") in POR_REVISAR_FORMS and o.get("situacion") != "cerrada"]
             out["operaciones"] = {"total": len(ops), "por_estado": por, "por_revisar": len(pend),
                                   "ids_por_revisar": [str(o.get("id"))[:40] for o in pend[:10]]}
+            # T8: antigüedad desde que se CREÓ la operación (lo que lleva sin saberse si llegó), no desde su último cambio
+            ahora = datetime.now(timezone.utc)
+            out["operaciones"]["por_revisar_antiguas"] = _antiguas([_edad_s(o.get("creada"), ahora) for o in pend],
+                                                                   umbral_antigua_s())
     except pf.Negado as e:
         out["operaciones_error"] = e.codigo
     return out
@@ -72,13 +106,18 @@ def _expedientes(db: Database, user) -> dict:
         base = ex.consulta_visible(user).subquery()
         por = dict(s.execute(select(base.c.estado, func.count()).group_by(base.c.estado)).all())
         inciertas = 0
+        antiguas = _antiguas([], umbral_antigua_s())
         if user.is_admin:
-            inciertas = s.scalar(select(func.count()).select_from(Reservacion)
-                                 .where(Reservacion.estado.in_(("EN_VERIFICACION", "CONFIRMANDO")))) or 0
+            filas = s.execute(select(Reservacion.confirmando_desde, Reservacion.updated_at, Reservacion.created_at)
+                              .where(Reservacion.estado.in_(("EN_VERIFICACION", "CONFIRMANDO")))).all()
+            inciertas = len(filas)
+            ahora = datetime.now(timezone.utc)
+            # desde que empezó a confirmarse; si no consta, desde su creación (nunca desde su último cambio)
+            antiguas = _antiguas([_edad_s(f[0] or f[2], ahora) for f in filas], umbral_antigua_s())
         _ = Expediente
     activos = sum(n for e, n in por.items() if e in ex.ACTIVOS)
     return {"por_estado": por, "activos": activos, "en_revision": por.get(ex.REVISION, 0),
-            "reservaciones_inciertas": inciertas}
+            "reservaciones_inciertas": inciertas, "reservaciones_inciertas_antiguas": antiguas}
 
 
 def _recuperacion(db: Database) -> dict:
@@ -139,6 +178,14 @@ def _atencion(r: dict) -> list[dict]:
     if ops.get("por_revisar"):
         add("grave", f"{ops['por_revisar']} envío(s) de formulario con resultado incierto o interrumpido en Forms: "
             "revíselos en Forms antes de volver a enviar nada.", None)
+    # E30 · T8: aviso por ANTIGÜEDAD. Solo informa: no cambia el estado, no desbloquea y no reenvía nada.
+    horas = int(umbral_antigua_s() // 3600)
+    for cuantas, texto in (((exp.get("reservaciones_inciertas_antiguas") or {}), "confirmación(es) de cita"),
+                           (((ops.get("por_revisar_antiguas") or {})), "envío(s) de formulario en Forms")):
+        if cuantas.get("antiguas"):
+            add("grave", f"{cuantas['antiguas']} {texto} con resultado incierto llevan más de {horas} h sin revisar "
+                f"(la más antigua, {cuantas['mas_antigua_h']} h). No se resuelven solas ni se repiten: una persona debe "
+                "comprobarlas en el portal y registrar lo que encontró.", "supervision" if "cita" in texto else None)
     if red.get("requieren_persona"):
         add("aviso", f"{red['requieren_persona']} sesión(es) de navegador interrumpidas según Network Engine.", "red")
     if red.get("estado") not in ("disponible", "no_configurado", "desactivado", None):

@@ -20,7 +20,10 @@ def leer(region: str | None = None, sucursal: str | None = None, tramite: str | 
     params = {k: v for k, v in {"region": region.lower() if region else None, "sucursal": sucursal,
                                 "tramite": tramite}.items() if v}
     h = {"User-Agent": USER_AGENT}
-    h["Authorization"] = f"Bearer {portal.token()}"
+    try:
+        h["Authorization"] = f"Bearer {portal.token()}"
+    except portal.TokenNoPermitido as e:          # E30 · T11: antes de cualquier petición
+        raise CalendarioNoDisponible(str(e)) from e
     try:
         r = httpx.get(base + "/api/disponibilidad", params=params, headers=h, timeout=timeout, trust_env=False)
     except httpx.HTTPError as e:

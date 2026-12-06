@@ -101,6 +101,8 @@ def _nav(db: Database, sesion: str | None = None, modo: str | None = None, opera
                                 operacion=operacion, conexion=conexion, params=p, ref=ref)
     except conexiones.SinConexion as e:
         raise ErrorReservacion(503, f"Sin conexión de red utilizable: {e}", {"tipo": "SIN_CONEXION"}) from e
+    except portal.TokenNoPermitido as e:          # E30 · T11: credencial de laboratorio hacia un destino no local
+        raise ErrorReservacion(409, str(e), {"tipo": "CONFIGURACION_INSEGURA"}) from e
 
 
 def _cerrar(db: Database, nav) -> None:
