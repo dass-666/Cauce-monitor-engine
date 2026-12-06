@@ -35,8 +35,12 @@ class PortalReservasConnector(Connector):
 
     def fetch(self) -> Snapshot:
         headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
-        # Token de PRUEBA (de .env vía token_env); si falta, el del laboratorio local.
-        headers["Authorization"] = f"Bearer {self.config.get('_token') or 'token-prueba-portal-local'}"
+        # Token de PRUEBA (de .env vía token_env); si falta, el del laboratorio local SOLO hacia 127.0.0.1 (E30 · T11).
+        from ..captura.portal import TokenNoPermitido, token_para
+        try:
+            headers["Authorization"] = f"Bearer {token_para(self.base, self.config.get('_token'))}"
+        except TokenNoPermitido as e:
+            raise ConnectorError(str(e)) from e
         params = {"region": self.region} if self.region else None
         r = http_get(self.context, f"{self.base}/api/disponibilidad", headers, self.timeout, params=params)
         raise_for_status(r)

@@ -19,10 +19,35 @@ from .formularios.navegador import NavegadorHTTP
 
 
 TOKEN_LOCAL = "token-prueba-portal-local"   # solo laboratorio en 127.0.0.1 (si .env no trae uno)
+_HOSTS_LOCALES = ("127.0.0.1", "localhost", "::1")
+
+
+class TokenNoPermitido(ValueError):
+    """E30 · T11: la credencial de LABORATORIO no puede salir hacia un destino que no sea este equipo."""
+
+
+def es_local(direccion: str) -> bool:
+    try:
+        return (urlparse(direccion).hostname or "").lower() in _HOSTS_LOCALES
+    except ValueError:
+        return False
+
+
+def token_para(direccion: str, explicito: str | None = None) -> str:
+    """Token Bearer para ``direccion``. E30 · T11: el token de laboratorio (``TOKEN_LOCAL``) SOLO viaja a 127.0.0.1 /
+    localhost; hacia cualquier otro destino hace falta un token propio y, si falta (o es el de laboratorio), se falla
+    ANTES de hacer la petición. Nunca se envía una credencial de laboratorio a un tercero."""
+    t = (explicito or "").strip()
+    if es_local(direccion):
+        return t or TOKEN_LOCAL
+    if not t or t == TOKEN_LOCAL:
+        raise TokenNoPermitido(f"el portal {urlparse(direccion).hostname or direccion!r} no es local y no hay un token propio "
+                               "configurado: la credencial de laboratorio no sale de este equipo (no se hizo la petición)")
+    return t
 
 
 def token() -> str:
-    return os.environ.get("MONITOREO_PORTAL_TOKEN") or TOKEN_LOCAL
+    return token_para(url(), os.environ.get("MONITOREO_PORTAL_TOKEN"))
 
 
 def url() -> str:
@@ -45,6 +70,7 @@ def navegador(sesion: str | None = None, timeout: float = 10, modo: str | None =
     un evento USO con lo que pasó (sin datos de personas)."""
     from .. import conexiones
     from ..config import ENGINE_DEFAULTS
+    tok = token()                     # E30 · T11: si la configuración es insegura, falla aquí, antes de elegir conexión
     params = params or ENGINE_DEFAULTS
     if operacion is None:
         operacion = "continuar_sesion" if sesion else "nueva_sesion"
@@ -77,7 +103,7 @@ def navegador(sesion: str | None = None, timeout: float = 10, modo: str | None =
         nav.conexion = otra.nombre
         return otra.ip_origen or ""
 
-    nav = NavegadorHTTP(base, contrato(modo), token_api=token(), sesion=sesion, timeout=timeout,
+    nav = NavegadorHTTP(base, contrato(modo), token_api=tok, sesion=sesion, timeout=timeout,
                         allowed_hosts=list(settings.webhook_allowed_hosts), local_address=el.ip_origen,
                         informar=informar, cambiar_conexion=cambiar_conexion)
     nav.conexion = el.nombre

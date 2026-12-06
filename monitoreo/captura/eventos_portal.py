@@ -181,7 +181,7 @@ class GestorEventos:
         self.oyentes: dict[int, OyenteEventos] = {}
 
     def revisar(self) -> None:
-        from .portal import TOKEN_LOCAL
+        from .portal import token_para
         import os
         with self.db.session() as s:
             deseadas = {src.id: dict(src.config or {}) for src in s.scalars(
@@ -192,8 +192,9 @@ class GestorEventos:
                 self.oyentes.pop(sid).detener()
         for sid, cfg in deseadas.items():
             if sid not in self.oyentes:
-                token = os.environ.get(cfg.get("token_env") or "") or TOKEN_LOCAL
                 try:
+                    # E30 · T11: el token de laboratorio solo hacia 127.0.0.1; otro destino exige uno propio
+                    token = token_para(str(cfg.get("url_base", "")), os.environ.get(cfg.get("token_env") or ""))
                     o = OyenteEventos(self.db, sid, str(cfg.get("url_base", "")), token, self.al_cambiar,
                                       timeout_lectura=max(5.0, 4 * float(cfg.get("latido_s", 2))))
                 except Exception as e:  # noqa: BLE001 - configuración inválida: se registra y se omite

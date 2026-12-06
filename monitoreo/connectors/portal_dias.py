@@ -37,8 +37,11 @@ class PortalDiasConnector(Connector):
             raise ConnectorError("mecanismo debe ser 'periodico' o 'eventos'")
 
     def _token(self) -> str:
-        from ..captura.portal import TOKEN_LOCAL
-        return self.config.get("_token") or TOKEN_LOCAL
+        from ..captura.portal import TokenNoPermitido, token_para       # E30 · T11: el de laboratorio, solo a 127.0.0.1
+        try:
+            return token_para(self.base, self.config.get("_token"))
+        except TokenNoPermitido as e:
+            raise ConnectorError(str(e)) from e
 
     def _eventos_sanos(self, s, sid: int, now: datetime) -> bool:
         from ..captura import calendario_dias as cd
