@@ -17,7 +17,7 @@ from sqlalchemy import func, select
 from .. import entorno
 from ..db import Database
 from ..version import VERSION
-from .deps import CurrentUser, current_user, get_db
+from .deps import CurrentUser, current_user, get_db, require_admin
 
 router = APIRouter(prefix="/api/cauce")
 
@@ -255,4 +255,64 @@ def resumen(request: Request, user: CurrentUser = Depends(current_user), db: Dat
         if "error" in (r[k] or {}):
             r.setdefault("atencion", []).append({"nivel": "aviso", "ir": None,
                                                  "texto": f"No se pudo leer el estado de «{k}» ({r[k]['error']})."})
+    return r
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# E31 · D-5: «Estado de Cauce» informativo y de SOLO LECTURA también en producción.
+# Apagado por defecto: hace falta MONITOREO_ESTADO_CAUCE_PRODUCCION=1 Y ser administrador. Solo GET. Nada de lo que
+# lleva el resumen del laboratorio que no haga falta para decidir: sin dirección del puesto Forms, sin perfiles ni
+# identificadores de operaciones, sin nodos remotos (multinodo en pausa) y sin rutas de laboratorio. El autorrelleno
+# NO se monta en producción por esto (sigue en SOLO_LABORATORIO).
+VARIABLE_ESTADO_PRODUCCION = "MONITOREO_ESTADO_CAUCE_PRODUCCION"
+
+
+def estado_produccion_solicitado() -> bool:
+    return (os.environ.get(VARIABLE_ESTADO_PRODUCCION) or "").strip().lower() in ("1", "true", "si", "sí", "yes")
+
+
+def _forms_minimo(f: dict) -> dict:
+    """Solo lo imprescindible de Forms: si está disponible y cuántas operaciones requieren revisión."""
+    ops = f.get("operaciones") or {}
+    out = {"disponible": bool(f.get("disponible")), "motivo": f.get("motivo"), "modalidad": f.get("modalidad"),
+           "operaciones": None}
+    if "error" in f:
+        out["error"] = f["error"]
+    if ops:
+        out["operaciones"] = {"total": ops.get("total"), "por_revisar": ops.get("por_revisar"),
+                              "por_revisar_antiguas": ops.get("por_revisar_antiguas")}
+    return out
+
+
+def _aislamiento_minimo(a: dict) -> dict:
+    """Del puesto aislado solo el estado y la vigencia de la firma: sin cuenta, usuario, puertos, dominios ni rutas."""
+    if "error" in a:
+        return a
+    f = a.get("firma") or {}
+    fin = a.get("ultimo_fin") or {}
+    return {"exigido": a.get("exigido"), "estado": a.get("estado"),
+            "firma": {"valida": f.get("valida"), "fallos": f.get("fallos") or [], "dias_restantes": f.get("dias_restantes")},
+            "ultimo_fin": {"motivo": fin.get("motivo")} if fin else None}
+
+
+@router.get("/estado")
+def estado_solo_lectura(request: Request, user: CurrentUser = Depends(require_admin),
+                        db: Database = Depends(get_db)):
+    if not entorno.lab_enabled() and not estado_produccion_solicitado():
+        from fastapi import HTTPException
+        raise HTTPException(404, "No disponible")
+    sch = getattr(request.app.state, "scheduler", None)
+    forms = _parte("forms", _forms)
+    r = {"solo_lectura": True, "laboratorio": entorno.lab_enabled(),
+         "hora": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+         "monitor": {"estado": "en_marcha", "version": VERSION, "planificador": bool(sch)},
+         "red": _parte("red", _red, request), "forms": _forms_minimo(forms),
+         "aislamiento": _aislamiento_minimo(_parte("aislamiento", _aislamiento)),
+         "expedientes": _parte("expedientes", _expedientes, db, user),
+         "recuperacion": _parte("recuperacion", _recuperacion, db), "nodos": {"configurado": False}}
+    falla = [k for k in ("red", "aislamiento", "expedientes") if "error" in (r[k] or {})] + (
+        ["forms"] if "error" in forms else [])
+    r["atencion"] = [] if falla else _parte("atencion", _atencion, r)
+    for k in falla:
+        r["atencion"].append({"nivel": "aviso", "ir": None, "texto": f"No se pudo leer el estado de «{k}»."})
     return r
