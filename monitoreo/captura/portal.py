@@ -61,6 +61,19 @@ def contrato(modo: str | None = None):
     return cargar(os.environ.get("MONITOREO_PORTAL_CONTRATO", "portal_laboratorio"))
 
 
+SISTEMA = "SISTEMA"
+
+
+def ruta_del_sistema() -> bool:
+    """E30 · T13: ¿el tráfico al portal sigue la ruta del sistema (sin que Monitor elija interfaz)? Sí en producción
+    (decisión D-1 de Diego); en laboratorio, solo con MONITOREO_RUTA_SISTEMA=1 (el gestor de conexiones de laboratorio
+    sigue como estaba para no cambiar E14). MONITOREO_RUTA_SISTEMA=0 en producción no está permitido: se ignora."""
+    from .. import entorno
+    if entorno.is_production():
+        return True
+    return (os.environ.get("MONITOREO_RUTA_SISTEMA") or "").strip().lower() in ("1", "true", "si", "sí", "yes")
+
+
 def navegador(sesion: str | None = None, timeout: float = 10, modo: str | None = None,
               operacion: str | None = None, conexion: str | None = None, params: dict | None = None,
               ref: dict | None = None) -> NavegadorHTTP:
@@ -76,21 +89,28 @@ def navegador(sesion: str | None = None, timeout: float = 10, modo: str | None =
         operacion = "continuar_sesion" if sesion else "nueva_sesion"
     base = url()
     g = conexiones.gestor()
-    fija = (conexion or conexiones.LOCAL) if operacion in ("continuar_sesion", "confirmar") else None
-    el = g.elegir(operacion, params, host=urlparse(base).hostname, fija=fija)
+    sistema = ruta_del_sistema()
+    if sistema:
+        # E30 · T13 (decisión D-1): Monitor NO elige interfaz ni fija la IP de origen; el tráfico sigue la ruta del
+        # sistema. Network Engine solo informa y autoriza o bloquea. Sin cambio de conexión a mitad de nada.
+        el = conexiones.Eleccion(SISTEMA, "RUTA_DEL_SISTEMA", None, "ruta del sistema (D-1: Network Engine observa)")
+    else:
+        fija = (conexion or conexiones.LOCAL) if operacion in ("continuar_sesion", "confirmar") else None
+        el = g.elegir(operacion, params, host=urlparse(base).hostname, fija=fija)
     cuenta = {"OK": 0, "RED": 0, "RESTRICCION": 0, "PORTAL": 0}
 
     usadas = [el]
 
     def informar(resultado: str, ms: float, detalle: str) -> None:
         cuenta[resultado] += 1
-        g.registrar(usadas[-1].nombre, operacion, resultado, params, ms, detalle)
+        if not sistema:
+            g.registrar(usadas[-1].nombre, operacion, resultado, params, ms, detalle)
 
     def cambiar_conexion(motivo: str) -> str | None:
         """Respaldo: solo operaciones que lo admiten y solo si hay OTRA conexión utilizable.
         Devuelve la nueva dirección de origen ("" = sin fijar) o None si no hay cambio."""
         actual = usadas[-1]
-        if operacion not in conexiones.gestor_mod.OPS_CON_RESPALDO or actual.nombre == conexiones.LOCAL:
+        if sistema or operacion not in conexiones.gestor_mod.OPS_CON_RESPALDO or actual.nombre == conexiones.LOCAL:
             return None
         g.marcar_caida(actual.nombre, operacion, f"no se pudo establecer la conexión ({motivo})")
         try:
