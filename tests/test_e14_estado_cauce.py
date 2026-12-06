@@ -36,7 +36,8 @@ def test_resumen_con_forms_disponible_y_sin_nada_pendiente(lab, forms):  # noqa:
     assert d["laboratorio"] and d["monitor"]["estado"] == "en_marcha" and d["monitor"]["version"]
     assert d["forms"]["disponible"] and d["forms"]["modalidad"] == "supervisada" and d["forms"]["aprobados"] == 1
     assert {p["estado"] for p in d["forms"]["perfiles"]} == {"aprobado", "pendiente_revision"}
-    assert d["forms"]["operaciones"] == {"total": 0, "por_estado": {}, "por_revisar": 0, "ids_por_revisar": []}
+    assert d["forms"]["operaciones"] == {"total": 0, "por_estado": {}, "por_revisar": 0, "ids_por_revisar": [],
+                                         "por_revisar_antiguas": {"antiguas": 0, "mas_antigua_h": None, "sin_fecha": 0}}
     assert d["red"]["estado"] == "no_configurado"
     assert d["expedientes"]["activos"] >= 1 and d["expedientes"]["reservaciones_inciertas"] == 0
     assert d["aislamiento"]["estado"] == "DETENIDO" and d["aislamiento"]["exigido"] is False
